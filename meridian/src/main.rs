@@ -271,8 +271,12 @@ impl App {
             letter: letter.into(),
             name: name.into(),
         };
+        #[cfg(debug_assertions)]
+        let name = demo::meter_name();
+        #[cfg(not(debug_assertions))]
+        let name = "Simulated meter".into();
         MeterInfo {
-            name: "Simulated meter".into(),
+            name,
             display_types: vec![
                 kind("l", "Generic Non-Refresh Display"),
                 kind("e", "LCD, White LED Backlight"),

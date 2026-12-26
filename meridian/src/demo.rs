@@ -28,6 +28,11 @@ pub fn real_output(connector: &str) -> String {
     found.next().map_or(connector, |(_, real)| real).to_string()
 }
 
+/// What the simulated meter calls itself: `MERIDIAN_DEMO_METER`, for pictures of the app.
+pub fn meter_name() -> String {
+    std::env::var("MERIDIAN_DEMO_METER").unwrap_or_else(|_| "Simulated meter".into())
+}
+
 pub struct Script(VecDeque<String>);
 
 impl Script {
