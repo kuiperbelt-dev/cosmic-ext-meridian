@@ -26,6 +26,7 @@ use cosmic::app::{Core, Task};
 use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
 use cosmic::dialog::file_chooser;
 use cosmic::iced::event::{self, PlatformSpecific, wayland};
+use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription};
 use cosmic::widget::ContextDrawer;
 use cosmic::widget::{self, settings as ui};
@@ -113,6 +114,8 @@ enum Message {
     Help,
     /// Opens or closes the About drawer.
     About,
+    Scrolled(AbsoluteOffset),
+    PageShown,
     OpenLink(String),
     White(usize),
     Luminance(i32),
@@ -194,6 +197,8 @@ struct App {
     /// Which removal the toast belongs to, so an older one's timer is ignored.
     removal_number: u32,
     about: cosmic::widget::about::About,
+    /// How far the page is scrolled.
+    scrolled: AbsoluteOffset,
     demo: bool,
     dirs: Option<Dirs>,
     settings: Settings,
@@ -572,6 +577,18 @@ impl App {
     }
 }
 
+/// The scrolling page.
+static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
+/// The page's widest.
+const PAGE_WIDTH: f32 = 800.0;
+/// A window this wide has room for the page and the drawer side by side.
+const SHARES_WITH_DRAWER: f32 = 880.0;
+
+/// Whether the drawer goes beside the page, at a window width and the toolkit's zoom.
+fn drawer_beside(width: f32, scale: f32) -> bool {
+    width / scale >= SHARES_WITH_DRAWER
+}
+
 impl cosmic::Application for App {
     type Executor = cosmic::executor::Default;
     type Flags = Flags;
@@ -615,6 +632,7 @@ impl cosmic::Application for App {
         let mut app = App {
             core,
             about: about::info(),
+            scrolled: AbsoluteOffset::default(),
             demo: flags.demo,
             dirs,
             settings,
@@ -672,6 +690,15 @@ impl cosmic::Application for App {
     fn on_app_exit(&mut self) -> Option<Message> {
         self.job = None;
         None
+    }
+
+    fn on_window_resize(&mut self, id: cosmic::iced::window::Id, width: f32, _: f32) {
+        if self.core.main_window_id() == Some(id) {
+            self.core.window.context_is_overlay = !drawer_beside(width, self.core.scale_factor());
+            // Brings the toolkit's own narrow-window flag up to date.
+            let shown = self.core.show_context();
+            self.core.set_show_context(shown);
+        }
     }
 
     fn context_drawer(&self) -> ContextDrawer<'_, Message> {
@@ -753,6 +780,8 @@ impl cosmic::Application for App {
             Message::Expert => self.expert = !self.expert,
             Message::Help => self.help = !self.help,
             Message::About => self.toggle_show_context(),
+            Message::Scrolled(to) => self.scrolled = to,
+            Message::PageShown => return scroll_to(PAGE.clone(), self.scrolled.into()),
             Message::OpenLink(url) => {
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
                     self.notice = Some(format!("The link could not be opened: {e}"));
@@ -1093,16 +1122,21 @@ impl cosmic::Application for App {
         let kept = self.kept_row();
         let page = widget::column::with_children(notice.into_iter().chain([page]))
             .spacing(12)
-            .max_width(720)
+            .max_width(PAGE_WIDTH)
             .padding([0, 16, if kept.is_some() { 8 } else { 24 }, 16]);
-        let scrolls = widget::scrollable(widget::container(page).center_x(Length::Fill));
+        // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
+        let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
+            .on_show(|_| Message::PageShown);
+        let scrolls = widget::scrollable(page)
+            .id(PAGE.clone())
+            .on_scroll(|v| Message::Scrolled(v.absolute_offset()));
         let content: Element<'_, Message> = if let Some(row) = kept {
             let mut scrolls: Element<'_, Message> = scrolls.height(Length::Fill).into();
             // Only the main page deletes anything.
             if matches!(self.page, Page::Home) {
                 scrolls = self.under_toast(scrolls);
             }
-            let row = widget::container(row).max_width(720).padding([8, 16, 16, 16]);
+            let row = widget::container(row).max_width(PAGE_WIDTH).padding([8, 16, 16, 16]);
             widget::column::with_children(vec![scrolls, widget::container(row).center_x(Length::Fill).into()]).into()
         } else {
             scrolls.into()
@@ -1269,7 +1303,8 @@ impl App {
             page.push(self.target_section());
             page.extend((0..self.displays.len()).map(|i| self.measured_section(i)));
         }
-        page.push(widget::button::text(about::label()).on_press(Message::About).into());
+        let about = widget::list::button(widget::text::body(about::label())).on_press(Message::About);
+        page.push(ui::section().add(about).into());
         ui::view_column(page).spacing(theme::spacing().space_m).into()
     }
 
@@ -1921,6 +1956,15 @@ mod tests {
         setup::set_aside(&app.dirs.as_ref().unwrap().data, "Day").unwrap();
         let _ = app.offer_undo();
         assert_eq!(app.undo.as_deref(), Some("Deleted “Day”"));
+    }
+
+    #[test]
+    fn the_drawer_is_beside_the_page_only_where_both_fit() {
+        assert!(super::drawer_beside(880.0, 1.0));
+        assert!(!super::drawer_beside(879.0, 1.0));
+        assert!(!super::drawer_beside(460.0, 1.0));
+        // 1100 px zoomed by 1.5 has room for 733.
+        assert!(!super::drawer_beside(1100.0, 1.5));
     }
 
     #[test]

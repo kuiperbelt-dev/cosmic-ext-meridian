@@ -34,7 +34,7 @@ trap cleanup EXIT
 mkdir -p "$work"/{home,run,config,data,state,cache,tmp}
 chmod 700 "$work/run"
 
-vdesk start 700x1221 > /dev/null
+vdesk start 700x1240 > /dev/null
 wayland=$(vdesk sh sh -c 'echo $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY')
 bus=$(vdesk sh sh -c 'echo $DBUS_SESSION_BUS_ADDRESS')
 
@@ -80,7 +80,7 @@ shot() {
 }
 
 run="calibrate start place place"
-shot home.png 700x1221 "$run keep name:Day save"
+shot home.png 700x1240 "$run keep name:Day save"
 shot meter.png 700x540 "calibrate start"
 shot review.png 700x1342 "$run"
 

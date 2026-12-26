@@ -1,5 +1,12 @@
 # Meridian changelog
 
+## 0.1.4 (not released yet)
+
+- In a wide window, About opens beside the page.
+- About is a row at the end of the page.
+- About says "Source code".
+- A wide window shows the page a little wider.
+
 ## 0.1.3 (2026-12-25)
 
 - Keeps running when its log cannot be written.
