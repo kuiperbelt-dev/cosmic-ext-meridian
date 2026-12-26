@@ -579,7 +579,7 @@ impl App {
 
 /// The scrolling page.
 static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
-/// The page's widest.
+/// The sections' widest; the page's own padding is 16 a side.
 const PAGE_WIDTH: f32 = 800.0;
 /// A window this wide has room for the page and the drawer side by side.
 const SHARES_WITH_DRAWER: f32 = 880.0;
@@ -1122,7 +1122,7 @@ impl cosmic::Application for App {
         let kept = self.kept_row();
         let page = widget::column::with_children(notice.into_iter().chain([page]))
             .spacing(12)
-            .max_width(PAGE_WIDTH)
+            .max_width(PAGE_WIDTH + 32.0)
             .padding([0, 16, if kept.is_some() { 8 } else { 24 }, 16]);
         // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
         let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
@@ -1136,7 +1136,9 @@ impl cosmic::Application for App {
             if matches!(self.page, Page::Home) {
                 scrolls = self.under_toast(scrolls);
             }
-            let row = widget::container(row).max_width(PAGE_WIDTH).padding([8, 16, 16, 16]);
+            let row = widget::container(row)
+                .max_width(PAGE_WIDTH + 32.0)
+                .padding([8, 16, 16, 16]);
             widget::column::with_children(vec![scrolls, widget::container(row).center_x(Length::Fill).into()]).into()
         } else {
             scrolls.into()
