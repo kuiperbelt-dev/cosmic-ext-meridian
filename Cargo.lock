@@ -3416,6 +3416,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "jiff 1.1.1",
  "libcosmic",
  "meridian-core",
  "meridian-hw",

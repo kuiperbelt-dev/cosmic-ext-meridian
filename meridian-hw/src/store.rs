@@ -126,6 +126,63 @@ impl Record {
     }
 }
 
+/// Profiles taken out of the folder that apps read, which can still be put back.
+fn removed_profiles(data: &Path) -> PathBuf {
+    data.join("removed-profiles")
+}
+
+/// Where each removed profile was.
+fn removed_list(data: &Path) -> Vec<PathBuf> {
+    let list = fs::read(removed_profiles(data).join("list.json"));
+    list.ok().and_then(|l| serde_json::from_slice(&l).ok()).unwrap_or_default()
+}
+
+fn moved(from: &Path, to: &Path) -> io::Result<()> {
+    // The two folders can be on different disks.
+    fs::copy(from, to)?;
+    fs::remove_file(from)
+}
+
+/// Takes these profiles out, and returns how many removed ones can be put back.
+pub fn remove_profiles(data: &Path, profiles: &[PathBuf]) -> io::Result<usize> {
+    let keep = removed_profiles(data);
+    fs::create_dir_all(&keep)?;
+    let mut list = removed_list(data);
+    for profile in profiles.iter().filter(|p| p.exists()) {
+        let Some(name) = profile.file_name() else { continue };
+        if !list.contains(profile) {
+            list.push(profile.clone());
+        }
+        fs::write(keep.join("list.json"), serde_json::to_vec(&list)?)?;
+        moved(profile, &keep.join(name))?;
+    }
+    Ok(list.len())
+}
+
+pub fn removed_profile_count(data: &Path) -> usize {
+    removed_list(data).len()
+}
+
+/// Puts every removed profile back where it was.
+pub fn restore_profiles(data: &Path) -> io::Result<()> {
+    for profile in removed_list(data) {
+        let Some(name) = profile.file_name() else { continue };
+        let kept = removed_profiles(data).join(name);
+        if kept.exists() {
+            moved(&kept, &profile)?;
+        }
+    }
+    forget_removed_profiles(data)
+}
+
+/// Makes every removal of a profile final.
+pub fn forget_removed_profiles(data: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(removed_profiles(data)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// `$<var>` when it is an absolute path, otherwise `fallback` under the home directory.
 pub fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
     std::env::var_os(var)
@@ -277,6 +334,29 @@ mod tests {
             };
             assert_eq!(record.very_bad(), bad, "{average} {worst}");
         }
+    }
+
+    #[test]
+    fn a_removed_profile_is_gone_from_its_folder_until_put_back() {
+        let dir = std::env::temp_dir().join(format!("meridian-profiles-{}", std::process::id()));
+        let (data, icc) = (dir.join("data"), dir.join("icc"));
+        fs::create_dir_all(&icc).unwrap();
+        let [a, b] = ["a.icc", "b.icc"].map(|n| icc.join(n));
+        for p in [&a, &b] {
+            fs::write(p, p.to_str().unwrap()).unwrap();
+        }
+        assert_eq!(remove_profiles(&data, std::slice::from_ref(&a)).unwrap(), 1);
+        assert_eq!(remove_profiles(&data, &[a.clone(), b.clone()]).unwrap(), 2);
+        assert!(!a.exists() && !b.exists());
+        restore_profiles(&data).unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), a.to_str().unwrap());
+        assert!(b.exists());
+        assert_eq!(removed_profile_count(&data), 0);
+        remove_profiles(&data, std::slice::from_ref(&a)).unwrap();
+        forget_removed_profiles(&data).unwrap();
+        restore_profiles(&data).unwrap();
+        assert!(!a.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

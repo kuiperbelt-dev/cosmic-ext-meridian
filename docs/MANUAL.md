@@ -132,6 +132,9 @@ A laptop's own screen is only asked for its brightness: use the brightness keys 
   visible seam means that color is off. The accuracy line applies to apps that use the profile.
 - **Color range**: the triangles are what each display can show. The dashed one is sRGB.
 
+A kept result has its profile's name, with **Show in Files**, **Copy path** and **Remove profile**. In GIMP,
+choose it under Edit, Preferences, Color Management.
+
 A check shows the white **At calibration** and **Now**, and offers **Calibrate again** if the display has
 drifted.
 

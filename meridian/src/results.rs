@@ -18,6 +18,8 @@ pub struct Results {
     ranges: Option<Handle>,
     /// They were just made, and the user is to keep or undo them.
     pub undecided: bool,
+    /// Whether each display's profile is in the folder apps read.
+    installed: Vec<bool>,
     /// What Keep does, where the measuring is long over.
     pub note: Option<&'static str>,
     /// A sample of each display's line, then of sRGB's.
@@ -25,6 +27,17 @@ pub struct Results {
 }
 
 impl Results {
+    /// The profile of one display of the result, where it is installed.
+    pub fn profile(&self, at: usize) -> Option<&std::path::Path> {
+        let installed = self.installed.get(at).copied().unwrap_or(false);
+        installed.then(|| self.shown.get(at)).flatten().map(|(_, r)| r.profile.as_path())
+    }
+
+    /// Looks again for the profiles.
+    pub fn look_for_profiles(&mut self) {
+        self.installed = self.shown.iter().map(|(_, r)| r.profile.exists()).collect();
+    }
+
     /// The display's name, when the result is about one only.
     pub fn only(&self) -> Option<&str> {
         match self.shown.as_slice() {
@@ -47,6 +60,7 @@ impl Results {
                 .chain([Line::Srgb])
                 .map(picture::legend)
                 .collect(),
+            installed: shown.iter().map(|(_, r)| r.profile.exists()).collect(),
             shown,
             undecided,
             note: None,
@@ -114,6 +128,11 @@ pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
         answers = answers.add(side_by_side.control(widget::Space::new()));
     }
     page.push(answers.into());
+    for (at, (name, r)) in results.shown.iter().enumerate() {
+        if !results.undecided && results.profile(at).is_some() {
+            page.push(profile_section(at, name, r));
+        }
+    }
     let shown = results.shown.iter();
     page.extend(shown.map(|(name, r)| colors_section(name, r, expert)));
     if let Some(ranges) = &results.ranges {
@@ -162,6 +181,21 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
     .spacing(16)
     .align_y(Alignment::Center)
     .into()
+}
+
+/// What apps list one display's profile as, and what can be done with it.
+fn profile_section<'a>(at: usize, name: &str, r: &Record) -> Element<'a, Message> {
+    let title = meridian_hw::session::profile_title(name, r.taken_at, jiff::tz::TimeZone::system());
+    let button = |label: &'static str, message| widget::button::standard(label).on_press(message).into();
+    let buttons: Vec<Element<'a, Message>> = vec![
+        button("Show in Files", Message::ShowProfiles),
+        button("Copy path", Message::CopyProfilePath(at)),
+        button("Remove profile", Message::RemoveProfile(at)),
+    ];
+    ui::section()
+        .add(widget::text::body(format!("Profile: {title}")))
+        .add(widget::container(widget::row::with_children(buttons).spacing(8)).align_right(Length::Fill))
+        .into()
 }
 
 /// The colors that were checked on one display.

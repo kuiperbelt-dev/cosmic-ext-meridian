@@ -473,7 +473,7 @@ impl Balance {
 }
 
 /// What apps list the profile as.
-fn profile_title(display: &str, taken_at: u64, zone: TimeZone) -> String {
+pub fn profile_title(display: &str, taken_at: u64, zone: TimeZone) -> String {
     let when = i64::try_from(taken_at)
         .ok()
         .and_then(|s| Timestamp::from_second(s).ok())

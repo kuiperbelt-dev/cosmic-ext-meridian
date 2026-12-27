@@ -170,6 +170,15 @@ enum Message {
     BringBack,
     /// Puts the settings back and calibrates the displays of the result again.
     MeasureAgain,
+    /// Opens the folder the profiles are installed in.
+    ShowProfiles,
+    CopyProfilePath(usize),
+    /// Takes out the profile of one display of the result on screen.
+    RemoveProfile(usize),
+    /// Takes out every Meridian profile of the connected displays.
+    RemoveProfiles,
+    /// Puts removed profiles back.
+    UndoProfiles,
     /// Calibrates what a check found drifted.
     CalibrateAgain,
     /// A result left from an earlier run was installed, or not.
@@ -206,6 +215,9 @@ enum Toast {
     Deleted(String),
     /// A calibration was answered with Undo.
     Undone,
+    /// A calibration was kept.
+    Kept,
+    ProfileRemoved,
 }
 
 struct App {
@@ -453,7 +465,8 @@ impl App {
         let done = match was {
             Some(Toast::Deleted(_)) => setup::forget_removed(&dirs.data),
             Some(Toast::Undone) => unfinished::discard(&dirs.data),
-            None => Ok(()),
+            Some(Toast::ProfileRemoved) => store::forget_removed_profiles(&dirs.data),
+            Some(Toast::Kept) | None => Ok(()),
         };
         if let Err(e) = done {
             self.notice = Some(format!("Your changes could not be saved: {e}"));
@@ -473,6 +486,39 @@ impl App {
         let mut results = Results::new("Calibration finished", shown, true);
         results.note = Some("Your settings are as before. Keep applies this result.");
         self.page = Page::Results(results);
+    }
+
+    fn remove_profiles(&mut self, profiles: &[PathBuf]) -> Task<Message> {
+        let Some(dirs) = &self.dirs else {
+            return Task::none();
+        };
+        let removed = store::remove_profiles(&dirs.data, profiles);
+        if let Page::Results(results) = &mut self.page {
+            results.look_for_profiles();
+        }
+        match removed {
+            Ok(0) => Task::none(),
+            Ok(_) => self.tell(Toast::ProfileRemoved),
+            Err(e) => {
+                self.notice = Some(format!("The profile could not be removed: {e}"));
+                Task::none()
+            }
+        }
+    }
+
+    /// The installed profiles of the connected displays.
+    fn profiles(&self) -> Vec<PathBuf> {
+        let records = self.displays.iter().flat_map(|d| &d.history);
+        let mut all: Vec<PathBuf> = records.map(|r| r.profile.clone()).filter(|p| p.exists()).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// The displays are back as they were before, and apps may still use a profile made since.
+    fn profiles_left_behind(&self) -> bool {
+        let before = self.setups.iter().find(|s| s.name == setup::BEFORE);
+        before.is_some_and(|s| s.in_use(&self.states)) && !self.profiles().is_empty()
     }
 
     /// Installs a result whose run has ended.
@@ -650,6 +696,11 @@ impl App {
             Ok(Ending::Canceled) => self.notice = Some("Stopped. Your settings are as they were.".into()),
             // A check has nothing to keep or undo, so its result stays up.
             Ok(_) if self.checking && matches!(self.page, Page::Results(_)) => return Task::none(),
+            Ok(Ending::Kept) if !self.checking => {
+                self.page = Page::Home;
+                self.look_for_left_changed();
+                return self.tell(Toast::Kept);
+            }
             Ok(Ending::Undone) => {
                 self.page = Page::Home;
                 self.look_for_left_changed();
@@ -1067,6 +1118,44 @@ impl App {
                 self.look_for_left_changed();
                 if self.notice.is_some() {
                     self.show_unfinished();
+                } else {
+                    return self.tell(Toast::Kept);
+                }
+            }
+            Message::ShowProfiles => {
+                if let Some(dirs) = &self.dirs
+                    && let Err(e) = std::process::Command::new("xdg-open").arg(&dirs.profiles).spawn()
+                {
+                    self.notice = Some(format!("The folder could not be opened: {e}"));
+                }
+            }
+            Message::CopyProfilePath(at) => {
+                if let Page::Results(results) = &self.page
+                    && let Some(path) = results.profile(at)
+                {
+                    return cosmic::iced::clipboard::write(path.display().to_string());
+                }
+            }
+            Message::RemoveProfile(at) => {
+                if let Page::Results(results) = &self.page
+                    && let Some(path) = results.profile(at).map(PathBuf::from)
+                {
+                    return self.remove_profiles(&[path]);
+                }
+            }
+            Message::RemoveProfiles => {
+                let all = self.profiles();
+                return self.remove_profiles(&all);
+            }
+            Message::UndoProfiles => {
+                self.drop_toast();
+                if let Some(dirs) = &self.dirs
+                    && let Err(e) = store::restore_profiles(&dirs.data)
+                {
+                    self.notice = Some(format!("The profile could not be put back: {e}"));
+                }
+                if let Page::Results(results) = &mut self.page {
+                    results.look_for_profiles();
                 }
             }
             Message::UndoRemove => {
@@ -1196,8 +1285,13 @@ impl cosmic::Application for App {
             None => Task::none(),
         };
         let displays = app.look_for_displays();
-        // Setups deleted just before the app closed can still be put back.
-        let undo = app.offer_undo();
+        // Setups and profiles removed just before the app closed can still be put back.
+        let removed = app.dirs.as_ref().map_or(0, |d| store::removed_profile_count(&d.data));
+        let profiles = match removed {
+            0 => Task::none(),
+            _ => app.tell(Toast::ProfileRemoved),
+        };
+        let undo = Task::batch([profiles, app.offer_undo()]);
         (app, Task::batch([title, displays, undo]))
     }
 
@@ -1323,8 +1417,8 @@ impl cosmic::Application for App {
             .on_scroll(|v| Message::Scrolled(v.absolute_offset()));
         let content: Element<'_, Message> = if let Some(row) = kept {
             let mut scrolls: Element<'_, Message> = scrolls.height(Length::Fill).into();
-            // Only the main page deletes anything.
-            if matches!(self.page, Page::Home) {
+            // The pages that delete something.
+            if matches!(self.page, Page::Home | Page::Results(_)) {
                 scrolls = self.under_toast(scrolls);
             }
             let row = widget::container(row)
@@ -1666,12 +1760,19 @@ impl App {
         } else {
             "The color profile applies in apps that use one."
         });
+        if self.profiles_left_behind() {
+            let remove = widget::button::standard("Remove profile").on_press(Message::RemoveProfiles);
+            section = section.add(
+                ui::item::builder("Apps still using the Meridian profile will show wrong colors").control(remove),
+            );
+        }
         let help = widget::button::icon(widget::icon::from_name("dialog-information-symbolic")).on_press(Message::Help);
         section = section.add(desktop.control(help));
         if self.help {
             let lines = [
                 "Apps that use profiles include GIMP, darktable and Krita.",
                 "In those apps, choose the Meridian profile for each display.",
+                "GIMP: Edit, Preferences, Color Management.",
                 "COSMIC does not apply profiles to other windows yet.",
             ];
             let lines: Vec<Element<'_, Message>> = lines
@@ -1753,6 +1854,8 @@ impl App {
         let (said, back, message) = match toast {
             Toast::Deleted(said) => (said.as_str(), "Undo", Message::UndoRemove),
             Toast::Undone => ("Calibration undone", "Bring back", Message::BringBack),
+            Toast::Kept => ("Calibration kept", "Show profile in Files", Message::ShowProfiles),
+            Toast::ProfileRemoved => ("Profile removed", "Undo", Message::UndoProfiles),
         };
         let spacing = cosmic::theme::active().cosmic().spacing;
         let buttons = widget::row::with_children(vec![

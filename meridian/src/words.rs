@@ -143,14 +143,19 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
             None => format!("brightness set by eye, {when}"),
         }
     });
+    // A monitor set as before Meridian first changed it is not calibrated, whatever its mode.
+    let back = is.setup == Some(BEFORE) && !stands;
     let Some(calibration) = calibration else {
-        let text = match (is.setup, by_eye) {
+        let text = match (is.setup.filter(|_| !back), by_eye) {
             (Some(setup), _) => format!("Not calibrated, set to “{setup}”"),
             (None, Some(matched)) => format!("Not calibrated, {matched}"),
             (None, None) => "Not calibrated yet".into(),
         };
         return (false, text);
     };
+    if back {
+        return (false, "Not calibrated, back to how it was before".into());
+    }
     let off = left_off(calibration);
     let done = if off.is_none() { "Calibrated" } else { "Profile made" };
     let calibrated = format!("{done} {}", age(now.saturating_sub(calibration.taken_at)));
@@ -162,8 +167,7 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
             );
         }
         if let Some(setup) = is.setup {
-            let good = setup != BEFORE && off.is_none();
-            return (good, format!("{calibrated}, now set to “{setup}”"));
+            return (off.is_none(), format!("{calibrated}, now set to “{setup}”"));
         }
         if by_eye.is_none() {
             return (
@@ -525,12 +529,15 @@ pub(crate) mod tests {
             let (ok, text) = status(std::slice::from_ref(&calibration), None, is, 60);
             assert_eq!((ok, text.contains("Day")), (good, good), "{text}");
         }
-        let is = Standing {
-            state: Some(&brighter),
-            setup: Some("Before calibration"),
-        };
-        let (ok, text) = status(std::slice::from_ref(&calibration), None, is, 60);
-        assert!(!ok && text.contains("Before calibration"), "{text}");
+        // In the calibrated mode or not, going back reads the same.
+        for state in [brighter, srgb] {
+            let is = Standing {
+                state: Some(&state),
+                setup: Some("Before calibration"),
+            };
+            let told = status(std::slice::from_ref(&calibration), None, is, 60);
+            assert_eq!(told, (false, "Not calibrated, back to how it was before".into()));
+        }
     }
 
     #[test]
