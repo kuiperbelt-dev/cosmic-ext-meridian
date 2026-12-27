@@ -80,21 +80,19 @@ fn confirmed(history: &[Record], eye: Option<&ByEye>, is: Standing) -> u64 {
 
 /// What a setup does to each of these displays.
 pub fn setup(setup: &Setup, displays: &[&DisplayPlan]) -> String {
-    let one = |d: &&DisplayPlan| {
-        let state = setup.displays.get(&d.key)?;
-        let mode = if state.preset == SRGB_PRESET {
-            " in sRGB mode"
-        } else {
-            ""
-        };
-        Some(format!("{} at {}{mode}", d.sized_name(), state.brightness))
-    };
-    let all: Vec<String> = displays.iter().filter_map(one).collect();
-    if all.is_empty() {
-        "Its displays are not connected".into()
-    } else {
-        all.join(", ")
+    let states: Vec<_> = displays.iter().filter_map(|d| setup.displays.get(&d.key)).collect();
+    if states.is_empty() {
+        return "Its displays are not connected".into();
     }
+    // One line: the brightness of each, in the order of the displays above.
+    let levels: Vec<String> = states.iter().map(|s| s.brightness.to_string()).collect();
+    let levels = match levels.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => levels.concat(),
+    };
+    let srgb = states.iter().any(|s| s.preset == SRGB_PRESET);
+    let mode = if srgb { ", sRGB mode" } else { "" };
+    format!("Brightness {levels}{mode}")
 }
 
 /// How a display is set now, where it can tell.

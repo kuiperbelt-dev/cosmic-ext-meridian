@@ -273,10 +273,12 @@ impl Compare {
             }))
         };
         let brightness = move |brightness| press(Press::Move(Setting { brightness, ..now }));
-        let mut card: Vec<Element<'_, Message>> = vec![
-            widget::text::title4(format!("Make this look like the {}", self.beside.sized_name())).into(),
-            widget::row::with_children(Vec::from(shows)).spacing(8).into(),
-        ];
+        let mut card: Vec<Element<'_, Message>> =
+            vec![widget::text::title4(format!("Make this look like the {}", self.beside.sized_name())).into()];
+        // They change what covers the displays, so in the window there is nothing for them to do.
+        if self.covers[1].is_some() {
+            card.push(widget::row::with_children(Vec::from(shows)).spacing(8).into());
+        }
         card.extend(self.note.as_deref().map(|note| widget::warning(note).into()));
         if self.color {
             let warmth = widget::slider(-REACH..=REACH, now.look.warmth, warmth);

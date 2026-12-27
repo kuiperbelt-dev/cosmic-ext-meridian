@@ -26,6 +26,7 @@ use cosmic::app::{Core, Task};
 use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
 use cosmic::dialog::file_chooser;
 use cosmic::iced::event::{self, PlatformSpecific, wayland};
+use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription};
 use cosmic::widget::ContextDrawer;
@@ -140,6 +141,8 @@ enum Message {
     Thorough(usize),
     MeterType(usize, usize),
     Calibrate(Option<usize>),
+    /// Enter was pressed and nothing on the page took it.
+    Enter,
     Check(usize),
     Results(usize),
     WarmedUp,
@@ -951,6 +954,16 @@ impl App {
                     self.save_settings();
                 }
             }
+            Message::Enter => {
+                // Only the meter's place is confirmed this way, the page's one main button.
+                if let Page::Running {
+                    step: Step::Place { .. },
+                    ..
+                } = self.page
+                {
+                    return self.handle(Message::Command(Command::Continue));
+                }
+            }
             Message::Calibrate(only) => {
                 if let Some(plan) = self.plan(Kind::Calibration, only) {
                     self.ask_about_warm_up(plan);
@@ -1491,7 +1504,7 @@ impl cosmic::Application for App {
 
     fn subscription(&self) -> Subscription<Message> {
         let every = if self.is_working() { 100 } else { 1000 };
-        let outputs = event::listen_with(|event, _, _| match event {
+        let outputs = event::listen_with(|event, status, _| match event {
             event::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Output(change, output))) => {
                 let name = match change {
                     wayland::OutputEvent::Created(info) => Some(info?.name?),
@@ -1501,6 +1514,11 @@ impl cosmic::Application for App {
                 Some(Message::Output(output, name))
             }
             event::Event::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
+            event::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter),
+                repeat: false,
+                ..
+            }) if status == event::Status::Ignored => Some(Message::Enter),
             _ => None,
         });
         Subscription::batch([
@@ -1780,10 +1798,8 @@ impl App {
             })
             .collect();
         let drawing = widget::svg(art::desk(&monitors, self.settings.matching)).width(Length::Fill);
-        widget::container(drawing)
-            .max_width(art::DESK.0)
-            .center_x(Length::Fill)
-            .into()
+        let drawing = widget::container(drawing).max_width(art::DESK.0);
+        widget::container(drawing).center_x(Length::Fill).into()
     }
 
     fn goal_section(&self) -> Element<'_, Message> {
@@ -1804,12 +1820,14 @@ impl App {
                 } else {
                     widget::text::body(name)
                 };
+                let label = label.align_x(Alignment::Center);
                 // The default class puts a filled shape behind the picture.
                 let card = widget::button::custom_image_button(picture, None)
                     .class(art::card_style(chosen))
                     .selected(chosen)
                     .on_press_maybe(usable.then_some(Message::Goal(i)))
                     .width(Length::Fill);
+                let card = widget::container(card).max_width(art::CARD.0);
                 widget::column::with_children(vec![card.into(), label.into()])
                     .spacing(6)
                     .align_x(Alignment::Center)

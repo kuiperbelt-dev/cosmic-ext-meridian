@@ -260,11 +260,13 @@ fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a,
 
 fn swatch<'a>(rgb: [f32; 3]) -> Element<'a, Message> {
     widget::container(widget::Space::new().width(72).height(44))
-        .class(theme::Container::custom(move |_| widget::container::Style {
+        .class(theme::Container::custom(move |theme| widget::container::Style {
             background: Some(Color::from_rgb(rgb[0], rgb[1], rgb[2]).into()),
+            // A white square stays visible on a white card.
             border: cosmic::iced::Border {
+                width: 1.0,
+                color: theme.cosmic().palette.neutral_5.into(),
                 radius: 6.0.into(),
-                ..Default::default()
             },
             ..Default::default()
         }))

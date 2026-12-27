@@ -2,6 +2,9 @@
 
 ## 0.1.4 (not released yet)
 
+- Enter starts measuring once the meter is in place.
+- In a wide window the drawing of the displays is centered, and the frame of the chosen goal fits its picture.
+- Each setup is described in one line, and white squares stay visible in the light theme.
 - A laptop screen is called "Built-in display", and a display without a name is named for its maker, not by a code.
 - A wide-gamut display starts with the meter's Backlight type for it, not White LED.
 - When a monitor's sRGB mode keeps two whites apart, the result says so and offers Vivid for next time.

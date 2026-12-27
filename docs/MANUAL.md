@@ -277,10 +277,11 @@ With several meters plugged in, ArgyllCMS's first one is used. Reports about unt
 | Esc | Closes the About panel, or leaves the warm-up and result pages |
 | Tab, Shift+Tab | Moves to the next or previous button or field |
 | Space or Enter | Presses the button that has the keyboard |
+| Enter | When the meter is in place, starts |
 | Enter | On the colored screen while adjusting by hand, continues |
 | Enter | In the setup name field, saves |
 
-Sliders, switches and drop-down lists cannot be reached with the keyboard. Space does not press the window's own
+Sliders and drop-down lists cannot be reached with the keyboard. Space does not press the window's own
 minimize, maximize and close buttons; Enter does.
 
 ## Command line
