@@ -13,8 +13,9 @@ apt-get install -y -qq --no-install-recommends /pkg.deb > /dev/null
 pkg=cosmic-ext-meridian
 echo "installed: $(dpkg-query -W -f="\${Version}" $pkg)"
 dpkg -L $pkg | sort > /tmp/files
-id=io.github.prestonbrown.Meridian
-for f in /usr/bin/meridian /usr/share/applications/$id.desktop /usr/share/metainfo/$id.metainfo.xml \
+id=dev.kuiperbelt.Meridian
+before=io.github.prestonbrown.Meridian
+for f in /usr/bin/meridian /usr/share/applications/$id.desktop /usr/share/applications/$before.desktop /usr/share/metainfo/$id.metainfo.xml \
     /usr/share/icons/hicolor/scalable/apps/$id.svg /usr/lib/udev/rules.d/60-meridian-i2c.rules \
     /usr/lib/modules-load.d/meridian.conf /usr/share/doc/$pkg/copyright; do
     test -e "$f" || { echo "missing $f"; exit 1; }

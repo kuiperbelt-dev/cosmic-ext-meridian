@@ -297,7 +297,7 @@ Thorough mode exists in Expert details. One instrument session per run.
 - Flatpak: bundles Argyll, `--device=all` for USB and i2c. The README explains
   the host permission setup that a Flatpak cannot do. Without DDC, the wizard falls back to
   guided monitor-menu steps.
-- App ID `io.github.prestonbrown.Meridian`, package `cosmic-ext-meridian`.
+- App ID `dev.kuiperbelt.Meridian`, package `cosmic-ext-meridian`.
 - License: GPL-3.0-or-later. Argyll is AGPL-3.0 and runs as a separate process.
 
 ## Phase 2 (stretch): compositor support

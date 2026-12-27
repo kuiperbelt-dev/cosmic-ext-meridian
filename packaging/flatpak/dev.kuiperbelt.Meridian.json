@@ -1,5 +1,5 @@
 {
-  "id": "io.github.prestonbrown.Meridian",
+  "id": "dev.kuiperbelt.Meridian",
   "runtime": "org.freedesktop.Platform",
   "runtime-version": "25.08",
   "sdk": "org.freedesktop.Sdk",
@@ -51,10 +51,10 @@
       "build-commands": [
         "cargo build --locked --release -p meridian",
         "install -Dm755 target/release/meridian /app/bin/meridian",
-        "install -Dm644 LICENSE THIRD-PARTY-LICENSES.md -t /app/share/licenses/io.github.prestonbrown.Meridian",
-        "install -Dm644 packaging/io.github.prestonbrown.Meridian.svg -t /app/share/icons/hicolor/scalable/apps",
-        "install -Dm644 packaging/io.github.prestonbrown.Meridian.desktop -t /app/share/applications",
-        "install -Dm644 packaging/io.github.prestonbrown.Meridian.metainfo.xml -t /app/share/metainfo"
+        "install -Dm644 LICENSE THIRD-PARTY-LICENSES.md -t /app/share/licenses/dev.kuiperbelt.Meridian",
+        "install -Dm644 packaging/dev.kuiperbelt.Meridian.svg -t /app/share/icons/hicolor/scalable/apps",
+        "install -Dm644 packaging/dev.kuiperbelt.Meridian.desktop -t /app/share/applications",
+        "install -Dm644 packaging/dev.kuiperbelt.Meridian.metainfo.xml -t /app/share/metainfo"
       ],
       "sources": [
         { "type": "dir", "path": "../..", "skip": ["target", "dist", ".worktrees"] },

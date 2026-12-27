@@ -25,6 +25,7 @@
 - About says "Source code".
 - A wide window shows the page a little wider.
 - About has a link to send feedback.
+- Meridian has a new icon. Your settings, setups, results and color profiles stay as they are.
 
 ## 0.1.3 (2026-12-25)
 

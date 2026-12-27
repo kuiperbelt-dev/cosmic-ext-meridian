@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.prestonbrown.Meridian</id>
+  <id>dev.kuiperbelt.Meridian</id>
+  <replaces><id>io.github.prestonbrown.Meridian</id></replaces>
+  <provides><id>io.github.prestonbrown.Meridian</id></provides>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Meridian</name>
@@ -16,25 +18,25 @@
     </ul>
     <p>Brightness and white apply to the whole screen. The color profile applies in apps that use one.</p>
   </description>
-  <launchable type="desktop-id">io.github.prestonbrown.Meridian.desktop</launchable>
+  <launchable type="desktop-id">dev.kuiperbelt.Meridian.desktop</launchable>
   <url type="homepage">https://kuiperbelt.dev</url>
-  <url type="vcs-browser">https://github.com/prestonbrown/cosmic-ext-meridian</url>
-  <url type="bugtracker">https://github.com/prestonbrown/cosmic-ext-meridian/issues</url>
+  <url type="vcs-browser">https://github.com/kuiperbelt-dev/cosmic-ext-meridian</url>
+  <url type="bugtracker">https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-meridian/main/docs/screenshots/home.png</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/docs/screenshots/home.png</image>
       <caption>Displays, goals and the state of each display</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-meridian/main/docs/screenshots/review.png</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/docs/screenshots/review.png</image>
       <caption>The result of a calibration</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-meridian/main/docs/screenshots/by-eye.jpg</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/docs/screenshots/by-eye.jpg</image>
       <caption>Matching two displays by eye</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-meridian/main/docs/screenshots/meter.png</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/docs/screenshots/meter.png</image>
       <caption>Placing the meter</caption>
     </screenshot>
   </screenshots>
@@ -46,6 +48,7 @@
           <li>In a wide window, About opens beside the page</li>
           <li>About is a row at the end of the page</li>
           <li>About has a link to send feedback</li>
+          <li>A new icon; settings, results and color profiles stay as they are</li>
         </ul>
       </description>
     </release>

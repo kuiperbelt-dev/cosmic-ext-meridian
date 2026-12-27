@@ -3,7 +3,8 @@
 # Run from the repository root.
 set -euo pipefail
 
-id=io.github.prestonbrown.Meridian
+id=dev.kuiperbelt.Meridian
+before=io.github.prestonbrown.Meridian
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 cargo build --locked --release -p meridian
 mkdir -p dist
@@ -17,6 +18,8 @@ chmod 755 "$stage"
 install -Dm755 target/release/meridian "$stage/usr/bin/meridian"
 install -Dm644 packaging/$id.svg "$stage/usr/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 packaging/$id.desktop "$stage/usr/share/applications/$id.desktop"
+# The entry under the earlier ID, hidden, so that a dock pin keeps working.
+install -Dm644 packaging/before/$before.desktop "$stage/usr/share/applications/$before.desktop"
 install -Dm644 packaging/$id.metainfo.xml "$stage/usr/share/metainfo/$id.metainfo.xml"
 install -Dm644 packaging/60-meridian-i2c.rules "$stage/usr/lib/udev/rules.d/60-meridian-i2c.rules"
 install -Dm644 packaging/meridian-modules.conf "$stage/usr/lib/modules-load.d/meridian.conf"
@@ -36,7 +39,7 @@ Priority: optional
 Architecture: amd64
 Depends: libc6 (>= $glibc), libxkbcommon0, libwayland-client0, argyll, xdg-utils
 Maintainer: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
-Homepage: https://github.com/prestonbrown/cosmic-ext-meridian
+Homepage: https://github.com/kuiperbelt-dev/cosmic-ext-meridian
 Description: Display calibration for the COSMIC desktop environment
  Meridian measures displays with a colorimeter, sets their brightness and white
  point over DDC/CI, and builds an ICC profile for each. It can match several
