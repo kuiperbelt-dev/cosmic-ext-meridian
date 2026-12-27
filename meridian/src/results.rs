@@ -142,7 +142,9 @@ pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Messag
                 told += " Vivid is picked for the next calibration.";
             } else {
                 let vivid = Goal::ALL.iter().position(|g| *g == Goal::Vivid).unwrap_or(0);
-                offer = widget::button::standard("Use Vivid").on_press(Message::Goal(vivid)).into();
+                offer = widget::button::standard("Use Vivid")
+                    .on_press(Message::Goal(vivid))
+                    .into();
                 told += " Vivid matches better.";
             }
         }

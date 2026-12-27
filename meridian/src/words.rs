@@ -52,7 +52,9 @@ pub fn age(at: u64, now: u64) -> String {
 fn date(at: u64, now: u64, zone: &TimeZone) -> String {
     let day = |seconds: u64| {
         let seconds = i64::try_from(seconds).unwrap_or_default();
-        Timestamp::from_second(seconds).unwrap_or_default().to_zoned_datetime(zone.clone())
+        Timestamp::from_second(seconds)
+            .unwrap_or_default()
+            .to_zoned_datetime(zone.clone())
     };
     let (then, today) = (day(at), day(now));
     let format = if then.year() == today.year() {
@@ -814,12 +816,21 @@ pub(crate) mod tests {
         assert!(held_by_srgb(&good, &held));
         assert!(!held_by_srgb(&good, &good));
         // Without the mode, or when the other is off too, Vivid is no answer.
-        let free = Record { preset: None, ..held.clone() };
+        let free = Record {
+            preset: None,
+            ..held.clone()
+        };
         assert!(!held_by_srgb(&free, &good));
         assert!(!held_by_srgb(&held, &free));
-        let vivid = Record { goal: Goal::Vivid, ..held.clone() };
+        let vivid = Record {
+            goal: Goal::Vivid,
+            ..held.clone()
+        };
         assert!(!held_by_srgb(&vivid, &good));
-        let by_eye = Record { as_seen: true, ..good.clone() };
+        let by_eye = Record {
+            as_seen: true,
+            ..good.clone()
+        };
         assert!(!held_by_srgb(&held, &by_eye));
     }
 
