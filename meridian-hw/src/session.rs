@@ -352,9 +352,10 @@ pub fn run(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Ending> {
         brightness: BTreeMap::new(),
         no_colors: BTreeSet::new(),
     };
-    let result = session
-        .displays(rig, &work, &mut snapshots)
-        .and_then(|done| session.review(rig, done));
+    let result = session.displays(rig, &work, &mut snapshots).and_then(|done| {
+        let set: Vec<usize> = snapshots.iter().map(|(i, _)| *i).collect();
+        session.review(rig, done, &set)
+    });
     let _ = fs::remove_dir_all(&work);
     finish(result, rig, &plan.displays, &snapshots, &plan.dirs.recovery, &ch.cancel)
 }
@@ -1228,7 +1229,8 @@ impl Session<'_> {
         Ok(Finished { index, record, profile })
     }
 
-    fn review(&mut self, rig: &mut dyn Rig, finished: Vec<Finished>) -> Result<Ending> {
+    /// `set` holds the displays whose monitors Meridian changes.
+    fn review(&mut self, rig: &mut dyn Rig, finished: Vec<Finished>, set: &[usize]) -> Result<Ending> {
         let data = &self.plan.dirs.data;
         let name = |f: &Finished| self.plan.displays[f.index].key.clone();
         let records = finished.iter().map(|f| (f.index, f.record.clone())).collect();
@@ -1249,6 +1251,7 @@ impl Session<'_> {
             name: d.name.clone(),
             record: f.record.clone(),
             state: states.get(&d.key).copied(),
+            silent: set.contains(&f.index) && !states.contains_key(&d.key),
         });
         let waiting = waiting.collect();
         let built: Vec<PathBuf> = finished.iter().map(|f| f.profile.clone()).collect();
@@ -2431,6 +2434,36 @@ mod tests {
         }
         assert_eq!(unfinished::load(&p.dirs.data), None);
         assert_eq!(recovery::load(&p.dirs.recovery, &p.displays[0]).unwrap(), None);
+        let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
+    }
+
+    #[test]
+    fn a_result_is_not_kept_with_one_of_its_displays_gone() {
+        let mut rig = FakeRig::two_displays();
+        let p = plan(&rig, Goal::Vivid, dirs("one-gone"));
+        let before = [0, 1].map(|i| rig.panel(i).with(|m| m.state()));
+        closed_at_review(&mut rig, &p);
+        let error = unfinished::keep(&mut rig, &p.displays[..1], &p.dirs).unwrap_err();
+        assert!(error.to_string().contains("Standard display"), "{error:#}");
+        assert_eq!([0, 1].map(|i| rig.panel(i).with(|m| m.state())), before);
+        assert_eq!(installed(&p.dirs), 0);
+        assert!(store::history(&p.dirs.data, &p.displays[0].key).is_empty());
+        assert!(unfinished::load(&p.dirs.data).is_some(), "it still waits");
+        let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
+    }
+
+    #[test]
+    fn a_result_is_not_kept_for_a_monitor_whose_settings_were_not_read() {
+        let mut rig = FakeRig::two_displays();
+        let p = plan(&rig, Goal::Vivid, dirs("silent-keep"));
+        rig.no_answer_once_uncovered(0);
+        let (_, stored) = closed_at_review(&mut rig, &p);
+        let stored = stored.expect("stored");
+        assert!(stored.displays[0].silent && stored.displays[0].state.is_none());
+        assert!(!stored.displays[1].silent);
+        let error = unfinished::keep(&mut rig, &p.displays, &p.dirs).unwrap_err();
+        assert!(error.to_string().contains("Wide-gamut display"), "{error:#}");
+        assert_eq!(installed(&p.dirs), 0);
         let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
     }
 

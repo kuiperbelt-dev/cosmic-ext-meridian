@@ -44,6 +44,9 @@ struct Faults {
     drift: Cell<(usize, f64, usize)>,
     /// Readings until white changes by this much at once, and stays changed.
     jump: Cell<Option<(usize, f64)>>,
+    /// The display whose monitor stays silent once after it was next uncovered.
+    mute: Cell<Option<usize>>,
+    muted: Cell<bool>,
     /// After this many more patches, sets the shown display's brightness behind Meridian's back.
     bump: Cell<Option<(usize, u16)>>,
     /// After this many more patches, shows this table on this display from then on.
@@ -202,6 +205,12 @@ impl FakeRig {
         self.faults.jump.set(Some((readings, by)));
     }
 
+    /// The first time monitor `index` is asked for after its display was uncovered, it does
+    /// not answer.
+    pub fn no_answer_once_uncovered(&self, index: usize) {
+        self.faults.mute.set(Some(index));
+    }
+
     /// Presses Enter on every patch screen.
     pub fn confirm_on_screen(&self) {
         self.faults.confirm.set(true);
@@ -221,7 +230,8 @@ impl FakeRig {
 
 impl Rig for FakeRig {
     fn open(&mut self, display: &DisplayPlan) -> Result<Station> {
-        let panel = self.find(display)?.1.clone();
+        let (index, panel) = self.find(display)?;
+        let panel = panel.clone();
         self.faults.covered.set(self.faults.covered.get() + 1);
         self.faults.covering.set(self.faults.covering.get() + 1);
         let cancel = self.faults.cancel.borrow().clone();
@@ -233,6 +243,7 @@ impl Rig for FakeRig {
         Ok(Station {
             control: self.control(display)?,
             screen: Box::new(FakeScreen {
+                index,
                 panel,
                 faults: self.faults.clone(),
                 real,
@@ -244,6 +255,12 @@ impl Rig for FakeRig {
         let (at, panel) = self.find(display)?;
         if self.without_control.borrow().contains(&at) {
             return Ok(None);
+        }
+        if self.faults.muted.get() && self.faults.mute.get() == Some(at) {
+            self.faults.mute.set(None);
+            let silent = SimPanel::u4025qw();
+            silent.with(|m| m.gone = true);
+            return Ok(Some(Box::new(silent.control())));
         }
         Ok(Some(Box::new(panel.control())))
     }
@@ -299,6 +316,7 @@ impl Ramps for FakeRamps {
 }
 
 struct FakeScreen {
+    index: usize,
     panel: SimPanel,
     faults: Rc<Faults>,
     real: Option<PatchScreen>,
@@ -307,6 +325,9 @@ struct FakeScreen {
 impl Drop for FakeScreen {
     fn drop(&mut self) {
         self.faults.covering.set(self.faults.covering.get() - 1);
+        if self.faults.mute.get() == Some(self.index) {
+            self.faults.muted.set(true);
+        }
     }
 }
 

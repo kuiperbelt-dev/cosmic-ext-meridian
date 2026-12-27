@@ -2410,6 +2410,7 @@ mod tests {
             name: "Wide-gamut display".into(),
             record: words::tests::record(1, Kind::Calibration),
             state: None,
+            silent: false,
         };
         unfinished::save(&data, vec![display], &[built]).unwrap();
         let _ = app.update(Message::Displays(job::find_displays(true)));

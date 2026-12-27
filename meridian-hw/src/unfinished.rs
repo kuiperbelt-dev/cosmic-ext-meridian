@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use meridian_core::ddc::PanelState;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,9 @@ pub struct Display {
     pub record: Record,
     /// How the monitor was set when this was measured, where it can tell.
     pub state: Option<PanelState>,
+    /// Meridian set this monitor, and it did not answer when asked how it stands.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -130,9 +133,21 @@ fn copy(from: &Path, to: &Path, added: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// Keeps a result after its run has ended: sets the monitors as they were measured and
-/// installs it. After an error the monitors are as before and the result still waits.
+/// installs it. Refuses when that cannot be done for every display of the result. After an
+/// error the monitors are as before and the result still waits.
 pub fn keep(rig: &mut dyn Rig, displays: &[DisplayPlan], dirs: &Dirs) -> Result<()> {
     let unfinished = load(&dirs.data).context("the result is no longer there")?;
+    for d in &unfinished.displays {
+        if !displays.iter().any(|p| p.key == d.key) {
+            bail!("Connect the {} first. The result includes it.", d.name);
+        }
+        if d.silent {
+            bail!(
+                "The {} did not answer when it was measured. Undo, then calibrate it again.",
+                d.name
+            );
+        }
+    }
     restore_leftovers(rig, displays, &dirs.recovery)?;
     let states: States = unfinished
         .displays
