@@ -1542,7 +1542,7 @@ impl cosmic::Application for App {
                 step,
                 progress,
             } => self.running(*display, step, progress.as_ref()),
-            Page::Results(results) => results::view(results, self.expert),
+            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
             Page::ChooseByEye => self.choose_by_eye(),
             Page::Comparing(compare) => self.comparing(compare),
             Page::Ending(what) => ending(what),

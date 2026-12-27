@@ -4,6 +4,7 @@ use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::image::Handle;
 use cosmic::widget::{self, settings as ui};
 use cosmic::{Element, theme};
+use meridian_core::goal::Goal;
 use meridian_hw::session::Command;
 use meridian_hw::store::{Kind, Record};
 
@@ -111,7 +112,8 @@ pub fn buttons(results: &Results) -> Element<'_, Message> {
     widget::row::with_children(row).spacing(8).into()
 }
 
-pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
+/// `picked` is the goal chosen in the window now.
+pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Message> {
     // A check of one display answers in its title.
     let title = match results.shown.as_slice() {
         [(_, r)] if r.kind == Kind::Check && !results.undecided => {
@@ -133,8 +135,19 @@ pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
     if let [(_, a), (_, b)] = results.shown.as_slice()
         && !a.matched_with.is_empty()
     {
-        let side_by_side = ui::item::builder("Side by side").description(words::match_words(a, b));
-        answers = answers.add(side_by_side.control(widget::Space::new()));
+        let mut told = words::match_words(a, b);
+        let mut offer: Element<'_, Message> = widget::Space::new().into();
+        if words::held_by_srgb(a, b) {
+            if picked == Goal::Vivid {
+                told += " Vivid is picked for the next calibration.";
+            } else {
+                let vivid = Goal::ALL.iter().position(|g| *g == Goal::Vivid).unwrap_or(0);
+                offer = widget::button::standard("Use Vivid").on_press(Message::Goal(vivid)).into();
+                told += " Vivid matches better.";
+            }
+        }
+        let side_by_side = ui::item::builder("Side by side").description(told);
+        answers = answers.add(side_by_side.control(offer));
     }
     page.push(answers.into());
     for (at, (name, r)) in results.shown.iter().enumerate() {

@@ -343,6 +343,17 @@ pub fn match_words(a: &Record, b: &Record) -> String {
     side_by_side(a.white_point().delta_uv(b.white_point()), (high / low - 1.0) * 100.0)
 }
 
+/// Whether an sRGB mode alone keeps the whites of two displays matched for Accurate apart.
+/// Vivid leaves that mode, so the white can be adjusted.
+pub fn held_by_srgb(a: &Record, b: &Record) -> bool {
+    let seen = a.as_seen || b.as_seen;
+    let apart = a.white_point().delta_uv(b.white_point()) > 0.004;
+    let holds = |r: &Record, other: &Record| {
+        r.goal == Goal::Accurate && r.srgb_mode() && !r.white_on_target() && other.white_on_target()
+    };
+    !seen && apart && (holds(a, b) || holds(b, a))
+}
+
 /// Two matched displays beside each other: the distance between their whites in u'v', and how
 /// much brighter the brighter one is, in percent.
 fn side_by_side(whites_apart: f64, percent: f64) -> String {
@@ -792,6 +803,26 @@ pub(crate) mod tests {
         let most = (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);
         assert!(most > 0.02, "{a:?} and {b:?} look alike");
         assert!(a[1] > a[0] && a[1] > a[2], "no longer green: {a:?}");
+    }
+
+    #[test]
+    fn vivid_is_offered_only_where_an_srgb_mode_keeps_the_whites_apart() {
+        let mut held = record(0, Kind::Calibration);
+        held.preset = Some(SRGB_PRESET);
+        held.white = Chromaticity { x: 0.3073, y: 0.3370 }.at_luminance(120.0);
+        held.delta_uv = held.white.chromaticity().delta_uv(D65);
+        let good = record(0, Kind::Calibration);
+        assert!(held_by_srgb(&held, &good));
+        assert!(held_by_srgb(&good, &held));
+        assert!(!held_by_srgb(&good, &good));
+        // Without the mode, or when the other is off too, Vivid is no answer.
+        let free = Record { preset: None, ..held.clone() };
+        assert!(!held_by_srgb(&free, &good));
+        assert!(!held_by_srgb(&held, &free));
+        let vivid = Record { goal: Goal::Vivid, ..held.clone() };
+        assert!(!held_by_srgb(&vivid, &good));
+        let by_eye = Record { as_seen: true, ..good.clone() };
+        assert!(!held_by_srgb(&held, &by_eye));
     }
 
     #[test]
