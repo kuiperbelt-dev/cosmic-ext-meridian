@@ -8,7 +8,7 @@
 - A meter unplugged while measuring is asked for again, and measuring goes on from there. Meter errors are in plain words.
 - Each display names the goal it was calibrated for, and what calibrating would change it to.
 - After Keep, a message offers to show the profile. A result has Show in Files, Copy path and Remove profile.
-- After going back to how the displays were, every display says so, and the Meridian profiles can be removed.
+- After going back to how the displays were, every display says so, and their Meridian profiles can be removed.
 - A result starts with each display's white before and after and what that means; the color diagram is below.
 - A check says "Still accurate" or "This display has drifted", with the white then and now.
 - Match by eye no longer asks which display looks right when only one can be adjusted, and is grayed out when none can.

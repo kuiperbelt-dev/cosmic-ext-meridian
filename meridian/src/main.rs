@@ -524,19 +524,24 @@ impl App {
         }
     }
 
-    /// The installed profiles of the connected displays.
-    fn profiles(&self) -> Vec<PathBuf> {
-        let records = self.displays.iter().flat_map(|d| &d.history);
-        let mut all: Vec<PathBuf> = records.map(|r| r.profile.clone()).filter(|p| p.exists()).collect();
-        all.sort();
-        all.dedup();
-        all
-    }
-
-    /// The displays are back as they were before, and apps may still use a profile made since.
-    fn profiles_left_behind(&self) -> bool {
-        let before = self.setups.iter().find(|s| s.name == setup::BEFORE);
-        before.is_some_and(|s| s.in_use(&self.states)) && !self.profiles().is_empty()
+    /// The displays that are set as before calibration again while apps may still use a
+    /// profile made for other settings: each one's name and those profiles.
+    fn left_behind(&self) -> Vec<(String, Vec<PathBuf>)> {
+        let Some(before) = self.setups.iter().find(|s| s.name == setup::BEFORE) else {
+            return Vec::new();
+        };
+        let of = |d: &Found| {
+            let is = self.states.get(&d.plan.key)?;
+            if !before.displays.get(&d.plan.key)?.looks_like(is) {
+                return None;
+            }
+            let wrong = d.history.iter().filter(|r| !r.stands(is) && r.profile.exists());
+            let mut profiles: Vec<PathBuf> = wrong.map(|r| r.profile.clone()).collect();
+            profiles.sort();
+            profiles.dedup();
+            (!profiles.is_empty()).then(|| (d.plan.name.clone(), profiles))
+        };
+        self.displays.iter().filter_map(of).collect()
     }
 
     /// Installs a result whose run has ended.
@@ -1198,7 +1203,7 @@ impl App {
                 }
             }
             Message::RemoveProfiles => {
-                let all = self.profiles();
+                let all: Vec<PathBuf> = self.left_behind().into_iter().flat_map(|(_, p)| p).collect();
                 return self.remove_profiles(&all);
             }
             Message::UndoProfiles => {
@@ -1818,8 +1823,12 @@ impl App {
         } else {
             "The color profile applies in apps that use one."
         });
-        if self.profiles_left_behind() {
-            let remove = widget::button::standard("Remove profile").on_press(Message::RemoveProfiles);
+        let left = self.left_behind();
+        if !left.is_empty() {
+            let names: Vec<&str> = left.iter().map(|(name, _)| name.as_str()).collect();
+            let what = if names.len() == 1 { "profile" } else { "profiles" };
+            let remove = widget::button::standard(format!("Remove {what} of {}", names.join(" and ")))
+                .on_press(Message::RemoveProfiles);
             section = section
                 .add(ui::item::builder("Apps still using the Meridian profile will show wrong colors").control(remove));
         }
@@ -2453,6 +2462,39 @@ mod tests {
             assert!(matches!(app.page, Page::WarmUp(_)));
             assert!(app.warm_up_left() > WARM_UP - Duration::from_secs(5));
         }
+    }
+
+    #[test]
+    fn only_profiles_of_displays_put_back_as_they_were_are_removed() {
+        let (mut app, temp) = app("left-behind");
+        let data = app.dirs.as_ref().unwrap().data.clone();
+        let state = |brightness| PanelState {
+            preset: 5,
+            brightness,
+            contrast: 75,
+            gains: [100; 3],
+        };
+        setup::remove(&data, setup::BEFORE).unwrap();
+        // The second display has no color controls, so it is not in the setup.
+        let before = States::from([("SIM-WIDE".into(), state(75))]);
+        setup::add(&data, Setup::new(setup::BEFORE, before)).unwrap();
+        let [wide, laptop] = ["SIM-WIDE", "SIM-STANDARD"].map(|key| {
+            let mut r = words::tests::record(1, Kind::Calibration);
+            (r.preset, r.brightness) = (Some(5), Some(40));
+            r.profile = temp.0.join(format!("{key}.icc"));
+            std::fs::write(&r.profile, "p").unwrap();
+            store::add(&data, key, &r).unwrap();
+            r.profile
+        });
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        let _ = app.update(Message::States(States::from([("SIM-WIDE".into(), state(40))])));
+        assert!(app.left_behind().is_empty(), "not put back yet");
+        let _ = app.update(Message::States(States::from([("SIM-WIDE".into(), state(75))])));
+        let named: Vec<String> = app.left_behind().into_iter().map(|(name, _)| name).collect();
+        assert_eq!(named, ["Wide-gamut display"]);
+        let _ = app.update(Message::RemoveProfiles);
+        assert!(!wide.exists());
+        assert!(laptop.exists());
     }
 
     #[test]
