@@ -65,8 +65,6 @@ Fonts built into the program: Open Sans and Noto Sans Mono (license texts under 
 | core_maths | 0.1.1 | MIT | [9ebf8c4cc0b7](#text-9ebf8c4cc0b7) |
 | cosmic-client-toolkit | 0.2.0 | MIT | - |
 | cosmic-config | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
-| cosmic-config | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
-| cosmic-config-derive | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
 | cosmic-config-derive | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
 | cosmic-freedesktop-icons | 0.4.0 | MIT | [c712d144d41e](#text-c712d144d41e) |
 | cosmic-protocols | 0.2.0 | MIT | - |
@@ -166,9 +164,7 @@ Fonts built into the program: Open Sans and Noto Sans Mono (license texts under 
 | i2c-linux-sys | 0.2.1 | MIT | [363791c3c83d](#text-363791c3c83d) |
 | iced | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_core | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
-| iced_core | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_debug | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
-| iced_futures | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_futures | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_graphics | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_program | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
@@ -4625,7 +4621,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="text-4b89d4518bd1"></a>
 ### Text 4b89d4518bd1
 
-Used by: cosmic-config 1.0.0, cosmic-config 1.0.0, cosmic-config-derive 1.0.0, cosmic-config-derive 1.0.0, cosmic-theme 1.0.0, libcosmic 1.0.0
+Used by: cosmic-config 1.0.0, cosmic-config-derive 1.0.0, cosmic-theme 1.0.0, libcosmic 1.0.0
 
 ```text
 Mozilla Public License Version 2.0
@@ -11832,7 +11828,7 @@ limitations under the License.
 <a id="text-b02a8907c034"></a>
 ### Text b02a8907c034
 
-Used by: iced 0.14.0, iced_core 0.14.0, iced_core 0.14.0, iced_debug 0.14.0, iced_futures 0.14.0, iced_futures 0.14.0, iced_graphics 0.14.0, iced_program 0.14.0, iced_renderer 0.14.0, iced_runtime 0.14.0, iced_tiny_skia 0.14.0, iced_wgpu 0.14.0, iced_widget 0.14.2, iced_winit 0.14.0
+Used by: iced 0.14.0, iced_core 0.14.0, iced_debug 0.14.0, iced_futures 0.14.0, iced_graphics 0.14.0, iced_program 0.14.0, iced_renderer 0.14.0, iced_runtime 0.14.0, iced_tiny_skia 0.14.0, iced_wgpu 0.14.0, iced_widget 0.14.2, iced_winit 0.14.0
 
 ```text
 Copyright 2019 Héctor Ramón, Iced contributors
