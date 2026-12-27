@@ -39,6 +39,7 @@ use meridian_hw::session::{Balance, Command, Dirs, DisplayPlan, Ending, Event, P
 use meridian_hw::setup::{self, Setup, States};
 use meridian_hw::spotread::{self, MeterInfo};
 use meridian_hw::store::{self, ByEye, Kind, Record};
+use meridian_hw::unfinished;
 
 use eye::Compare;
 use job::Job;
@@ -161,8 +162,12 @@ enum Message {
     UndoRemove,
     /// The toast's close button.
     CloseToast,
-    /// The time to undo the removal with this number is up.
-    RemovalExpired(u32),
+    /// The time of the toast with this number is up.
+    ToastExpired(u32),
+    /// Shows a result again after Undo.
+    BringBack,
+    /// A result left from an earlier run was installed, or not.
+    KeptLater(Result<(), String>),
     FocusDialog,
 }
 
@@ -188,14 +193,24 @@ struct Found {
     by_eye: Option<ByEye>,
 }
 
+/// What a toast tells, with its way back where there is one.
+#[derive(Debug, Clone, PartialEq)]
+enum Toast {
+    /// Setups were deleted.
+    Deleted(String),
+    /// A calibration was answered with Undo.
+    Undone,
+}
+
 struct App {
     core: Core,
     /// The setup the user is being asked about before it is deleted.
     removing: Option<String>,
-    /// What the "deleted" toast says, while there is one.
-    undo: Option<String>,
-    /// Which removal the toast belongs to, so an older one's timer is ignored.
-    removal_number: u32,
+    toast: Option<Toast>,
+    /// Which toast is up, so an older one's timer is ignored.
+    toast_number: u32,
+    /// A result from before the app started has been looked for.
+    offered: bool,
     about: cosmic::widget::about::About,
     /// How far the page is scrolled.
     scrolled: AbsoluteOffset,
@@ -388,8 +403,19 @@ impl App {
     }
 
     fn drop_toast(&mut self) {
-        self.undo = None;
-        self.removal_number += 1;
+        self.toast = None;
+        self.toast_number += 1;
+    }
+
+    /// Puts a toast up, which goes away by itself.
+    fn tell(&mut self, toast: Toast) -> Task<Message> {
+        self.drop_toast();
+        self.toast = Some(toast);
+        let number = self.toast_number;
+        cosmic::task::future(async move {
+            tokio::time::sleep(UNDO_TIME).await;
+            Message::ToastExpired(number)
+        })
     }
 
     /// Shows what was deleted with a way back, or nothing when nothing can be put back.
@@ -404,21 +430,53 @@ impl App {
             [name] => format!("Deleted “{name}”"),
             names => format!("{} setups deleted", names.len()),
         };
-        self.undo = Some(said);
-        let number = self.removal_number;
-        cosmic::task::future(async move {
-            tokio::time::sleep(UNDO_TIME).await;
-            Message::RemovalExpired(number)
-        })
+        self.tell(Toast::Deleted(said))
     }
 
-    fn forget_removed(&mut self) {
+    /// Ends the toast, and with it the way back.
+    fn end_toast(&mut self) {
+        let was = self.toast.clone();
         self.drop_toast();
-        if let Some(dirs) = &self.dirs
-            && let Err(e) = setup::forget_removed(&dirs.data)
-        {
-            self.notice = Some(format!("Your setups could not be saved: {e}"));
+        let Some(dirs) = &self.dirs else { return };
+        let done = match was {
+            Some(Toast::Deleted(_)) => setup::forget_removed(&dirs.data),
+            Some(Toast::Undone) => unfinished::discard(&dirs.data),
+            None => Ok(()),
+        };
+        if let Err(e) = done {
+            self.notice = Some(format!("Your changes could not be saved: {e}"));
         }
+    }
+
+    /// Shows a result that waits for its answer, if all its displays are connected.
+    fn show_unfinished(&mut self) {
+        let Some(waiting) = self.dirs.as_ref().and_then(|d| unfinished::load(&d.data)) else {
+            return;
+        };
+        let connected = |key: &str| self.displays.iter().any(|d| d.plan.key == key);
+        if !waiting.displays.iter().all(|d| connected(&d.key)) {
+            return;
+        }
+        let shown = waiting.displays.into_iter().map(|d| (d.name, d.record)).collect();
+        let mut results = Results::new("Calibration finished", shown, true);
+        results.note = Some("Your settings are as before. Keep applies this result.");
+        self.page = Page::Results(results);
+    }
+
+    /// Installs a result whose run has ended.
+    fn keep_later(&mut self) -> Task<Message> {
+        let Some(dirs) = self.dirs.clone() else {
+            return Task::none();
+        };
+        let (plans, demo) = (self.plans(), self.demo);
+        self.switching = true;
+        self.page = Page::Ending("Installing the profile");
+        cosmic::task::future(async move {
+            let done = tokio::task::spawn_blocking(move || {
+                job::keep_unfinished(&plans, demo, &dirs).map_err(|e| format!("{e:#}"))
+            });
+            Message::KeptLater(done.await.unwrap_or_else(|e| Err(e.to_string())))
+        })
     }
 
     /// Asks for the meter when one is plugged in, and again every few seconds until it answers.
@@ -521,8 +579,10 @@ impl App {
         }
     }
 
-    fn follow_job(&mut self) {
-        let Some(job) = &mut self.job else { return };
+    fn follow_job(&mut self) -> Task<Message> {
+        let Some(job) = &mut self.job else {
+            return Task::none();
+        };
         // The result first: every event a finished session sent is then already in the queue.
         let result = job.result();
         for event in job.events() {
@@ -559,7 +619,9 @@ impl App {
         if canceled && result.is_none() {
             self.page = Page::Ending("Putting your settings back");
         }
-        let Some(result) = result else { return };
+        let Some(result) = result else {
+            return Task::none();
+        };
         self.job = None;
         self.reload_history();
         match result {
@@ -568,175 +630,21 @@ impl App {
             }
             Ok(Ending::Canceled) => self.notice = Some("Stopped. Your settings are as they were.".into()),
             // A check has nothing to keep or undo, so its result stays up.
-            Ok(_) if self.checking && matches!(self.page, Page::Results(_)) => return,
+            Ok(_) if self.checking && matches!(self.page, Page::Results(_)) => return Task::none(),
+            Ok(Ending::Undone) => {
+                self.page = Page::Home;
+                self.look_for_left_changed();
+                return self.tell(Toast::Undone);
+            }
             Ok(_) => {}
             Err(e) => self.notice = Some(format!("{e:#}")),
         }
         self.page = Page::Home;
         self.look_for_left_changed();
-    }
-}
-
-/// The scrolling page.
-static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
-/// The sections' widest; the page's own padding is 16 a side.
-const PAGE_WIDTH: f32 = 800.0;
-/// A window this wide has room for the page and the drawer side by side.
-const SHARES_WITH_DRAWER: f32 = 880.0;
-
-/// Whether the drawer goes beside the page, at a window width and the toolkit's zoom.
-fn drawer_beside(width: f32, scale: f32) -> bool {
-    width / scale >= SHARES_WITH_DRAWER
-}
-
-impl cosmic::Application for App {
-    type Executor = cosmic::executor::Default;
-    type Flags = Flags;
-    type Message = Message;
-    const APP_ID: &'static str = meridian_hw::APP_ID;
-
-    fn core(&self) -> &Core {
-        &self.core
+        Task::none()
     }
 
-    fn core_mut(&mut self) -> &mut Core {
-        &mut self.core
-    }
-
-    fn init(mut core: Core, flags: Flags) -> (Self, Task<Message>) {
-        core.set_header_title(APP_NAME.into());
-        let demo_root = std::env::temp_dir().join(format!("meridian-demo-{}", std::process::id()));
-        let (dirs, settings_path) = if flags.demo {
-            let dirs = Dirs {
-                data: demo_root.join("data"),
-                profiles: demo_root.join("icc"),
-                recovery: demo_root.join("restore"),
-            };
-            (Some(dirs), Some(demo_root.join("settings.json")))
-        } else {
-            (Dirs::standard(), Settings::path())
-        };
-        #[cfg(debug_assertions)]
-        if flags.demo {
-            demo::leave_damaged_recovery(&demo_root.join("restore"));
-        }
-        let mut notice = dirs.is_none().then(|| "No home directory was found.".to_string());
-        let settings = match settings_path.as_deref().map(Settings::load) {
-            Some(Ok(s)) => s,
-            Some(Err(e)) => {
-                notice = Some(format!("Your saved choices could not be read: {e}"));
-                Settings::default()
-            }
-            None => Settings::default(),
-        };
-        let mut app = App {
-            core,
-            about: about::info(),
-            scrolled: AbsoluteOffset::default(),
-            demo: flags.demo,
-            dirs,
-            settings,
-            settings_path,
-            displays: Vec::new(),
-            looked: false,
-            meter: flags.demo.then(Self::simulated_meter),
-            meter_plugged: flags.demo,
-            meter_error: None,
-            left_changed: Vec::new(),
-            recovering: false,
-            recovery_failed: false,
-            outputs: monitor::connected(),
-            wl_outputs: Vec::new(),
-            states: States::new(),
-            stale: false,
-            seen_alike: false,
-            setups: Vec::new(),
-            removing: None,
-            undo: None,
-            removal_number: 0,
-            setup_name: String::new(),
-            switching: false,
-            asked_for_meter: None,
-            started: Instant::now(),
-            expert: false,
-            help: false,
-            page: Page::Home,
-            job: None,
-            working_on: Vec::new(),
-            checking: false,
-            by_hand: false,
-            notice,
-            #[cfg(debug_assertions)]
-            script: demo::Script::from_env(),
-        };
-        let title = match app.core.main_window_id() {
-            Some(id) => app.core_title(id),
-            None => Task::none(),
-        };
-        let displays = app.look_for_displays();
-        // Setups deleted just before the app closed can still be put back.
-        let undo = app.offer_undo();
-        (app, Task::batch([title, displays, undo]))
-    }
-
-    fn dbus_activation(&mut self, _: cosmic::dbus_activation::Message) -> Task<Message> {
-        match self.core.main_window_id() {
-            Some(id) => cosmic::iced::window::gain_focus(id),
-            None => Task::none(),
-        }
-    }
-
-    /// Returns only once a running session has put the monitors back.
-    fn on_app_exit(&mut self) -> Option<Message> {
-        self.job = None;
-        None
-    }
-
-    fn on_window_resize(&mut self, id: cosmic::iced::window::Id, width: f32, _: f32) {
-        if self.core.main_window_id() == Some(id) {
-            self.core.window.context_is_overlay = !drawer_beside(width, self.core.scale_factor());
-            // Brings the toolkit's own narrow-window flag up to date.
-            let shown = self.core.show_context();
-            self.core.set_show_context(shown);
-        }
-    }
-
-    fn context_drawer(&self) -> ContextDrawer<'_, Message> {
-        let about = widget::about(&self.about, |url| Message::OpenLink(url.to_string()));
-        widget::context_drawer(keys::space_presses(about), Message::About)
-    }
-
-    fn on_escape(&mut self) -> Task<Message> {
-        if self.removing.take().is_some() {
-            return Task::none();
-        }
-        if self.core.show_context() {
-            return self.update(Message::About);
-        }
-        self.update(Message::Cancel)
-    }
-
-    fn subscription(&self) -> Subscription<Message> {
-        let every = if self.is_working() { 100 } else { 1000 };
-        let outputs = event::listen_with(|event, _, _| match event {
-            event::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Output(change, output))) => {
-                let name = match change {
-                    wayland::OutputEvent::Created(info) => Some(info?.name?),
-                    wayland::OutputEvent::InfoUpdate(info) => Some(info.name?),
-                    wayland::OutputEvent::Removed => None,
-                };
-                Some(Message::Output(output, name))
-            }
-            event::Event::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
-            _ => None,
-        });
-        Subscription::batch([
-            cosmic::iced::time::every(Duration::from_millis(every)).map(|_| Message::Tick),
-            outputs,
-        ])
-    }
-
-    fn update(&mut self, message: Message) -> Task<Message> {
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Displays(found) => {
                 self.looked = true;
@@ -752,6 +660,14 @@ impl cosmic::Application for App {
                     })
                     .collect();
                 self.reload_history();
+                if !std::mem::replace(&mut self.offered, true)
+                    && let Some(waiting) = self.dirs.as_ref().and_then(|d| unfinished::load(&d.data))
+                {
+                    if waiting.undone {
+                        return self.tell(Toast::Undone);
+                    }
+                    self.show_unfinished();
+                }
             }
             Message::Meter(found) => {
                 self.asked_for_meter = Some((Instant::now(), false));
@@ -841,6 +757,22 @@ impl cosmic::Application for App {
                 }
             }
             Message::Command(command) => {
+                // A result whose run has ended is answered here.
+                if self.job.is_none() && matches!(&self.page, Page::Results(r) if r.undecided) {
+                    match command {
+                        Command::Keep => return self.keep_later(),
+                        Command::Undo => {
+                            if let Some(dirs) = &self.dirs
+                                && let Err(e) = unfinished::set_undone(&dirs.data, true)
+                            {
+                                self.notice = Some(format!("Your changes could not be saved: {e}"));
+                            }
+                            self.page = Page::Home;
+                            return self.tell(Toast::Undone);
+                        }
+                        Command::Continue => {}
+                    }
+                }
                 if let Some(job) = &self.job {
                     job.send(command);
                 }
@@ -873,6 +805,8 @@ impl cosmic::Application for App {
                 }
             }
             Message::Cancel => match (&self.job, &mut self.page) {
+                // Only Keep and Undo answer a new result.
+                (_, Page::Results(r)) if r.undecided => {}
                 (None, Page::Comparing(compare)) => return compare.cancel(),
                 (Some(job), _) => {
                     job.cancel();
@@ -882,8 +816,8 @@ impl cosmic::Application for App {
                 _ => {}
             },
             Message::Tick => {
-                self.follow_job();
-                let covers = self.follow_compare();
+                let told = self.follow_job();
+                let covers = Task::batch([told, self.follow_compare()]);
                 #[cfg(debug_assertions)]
                 if let Some(next) = self.script.next(
                     match &self.page {
@@ -899,7 +833,7 @@ impl cosmic::Application for App {
                     ),
                     matches!(&self.page, Page::Results(r) if r.undecided),
                 ) {
-                    return covers.chain(self.update(next));
+                    return covers.chain(cosmic::Application::update(self, next));
                 }
                 if self.is_working() || self.recovering || self.switching {
                     return covers;
@@ -1054,6 +988,25 @@ impl cosmic::Application for App {
                     self.change_setups(left);
                 }
             }
+            Message::BringBack => {
+                self.drop_toast();
+                if let Some(dirs) = &self.dirs
+                    && let Err(e) = unfinished::set_undone(&dirs.data, false)
+                {
+                    self.notice = Some(format!("Your changes could not be saved: {e}"));
+                }
+                self.show_unfinished();
+            }
+            Message::KeptLater(result) => {
+                self.switching = false;
+                self.page = Page::Home;
+                self.notice = result.err().map(|e| format!("The result could not be kept: {e}"));
+                self.reload_history();
+                self.look_for_left_changed();
+                if self.notice.is_some() {
+                    self.show_unfinished();
+                }
+            }
             Message::UndoRemove => {
                 self.drop_toast();
                 if let Some(dirs) = &self.dirs {
@@ -1061,10 +1014,10 @@ impl cosmic::Application for App {
                     self.change_setups(all);
                 }
             }
-            Message::CloseToast => self.forget_removed(),
-            Message::RemovalExpired(number) => {
-                if number == self.removal_number {
-                    self.forget_removed();
+            Message::CloseToast => self.end_toast(),
+            Message::ToastExpired(number) => {
+                if number == self.toast_number {
+                    self.end_toast();
                 }
             }
             Message::CloseWarning => self.notice = None,
@@ -1076,6 +1029,179 @@ impl cosmic::Application for App {
             }
         }
         Task::none()
+    }
+}
+
+
+/// The scrolling page.
+static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
+/// The sections' widest; the page's own padding is 16 a side.
+const PAGE_WIDTH: f32 = 800.0;
+/// A window this wide has room for the page and the drawer side by side.
+const SHARES_WITH_DRAWER: f32 = 880.0;
+
+/// Whether the drawer goes beside the page, at a window width and the toolkit's zoom.
+fn drawer_beside(width: f32, scale: f32) -> bool {
+    width / scale >= SHARES_WITH_DRAWER
+}
+
+impl cosmic::Application for App {
+    type Executor = cosmic::executor::Default;
+    type Flags = Flags;
+    type Message = Message;
+    const APP_ID: &'static str = meridian_hw::APP_ID;
+
+    fn core(&self) -> &Core {
+        &self.core
+    }
+
+    fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
+    fn init(mut core: Core, flags: Flags) -> (Self, Task<Message>) {
+        core.set_header_title(APP_NAME.into());
+        let demo_root = std::env::temp_dir().join(format!("meridian-demo-{}", std::process::id()));
+        let (dirs, settings_path) = if flags.demo {
+            let dirs = Dirs {
+                data: demo_root.join("data"),
+                profiles: demo_root.join("icc"),
+                recovery: demo_root.join("restore"),
+            };
+            (Some(dirs), Some(demo_root.join("settings.json")))
+        } else {
+            (Dirs::standard(), Settings::path())
+        };
+        #[cfg(debug_assertions)]
+        if flags.demo {
+            demo::leave_damaged_recovery(&demo_root.join("restore"));
+        }
+        let mut notice = dirs.is_none().then(|| "No home directory was found.".to_string());
+        let settings = match settings_path.as_deref().map(Settings::load) {
+            Some(Ok(s)) => s,
+            Some(Err(e)) => {
+                notice = Some(format!("Your saved choices could not be read: {e}"));
+                Settings::default()
+            }
+            None => Settings::default(),
+        };
+        let mut app = App {
+            core,
+            about: about::info(),
+            scrolled: AbsoluteOffset::default(),
+            demo: flags.demo,
+            dirs,
+            settings,
+            settings_path,
+            displays: Vec::new(),
+            looked: false,
+            meter: flags.demo.then(Self::simulated_meter),
+            meter_plugged: flags.demo,
+            meter_error: None,
+            left_changed: Vec::new(),
+            recovering: false,
+            recovery_failed: false,
+            outputs: monitor::connected(),
+            wl_outputs: Vec::new(),
+            states: States::new(),
+            stale: false,
+            seen_alike: false,
+            setups: Vec::new(),
+            removing: None,
+            toast: None,
+            toast_number: 0,
+            offered: false,
+            setup_name: String::new(),
+            switching: false,
+            asked_for_meter: None,
+            started: Instant::now(),
+            expert: false,
+            help: false,
+            page: Page::Home,
+            job: None,
+            working_on: Vec::new(),
+            checking: false,
+            by_hand: false,
+            notice,
+            #[cfg(debug_assertions)]
+            script: demo::Script::from_env(),
+        };
+        let title = match app.core.main_window_id() {
+            Some(id) => app.core_title(id),
+            None => Task::none(),
+        };
+        let displays = app.look_for_displays();
+        // Setups deleted just before the app closed can still be put back.
+        let undo = app.offer_undo();
+        (app, Task::batch([title, displays, undo]))
+    }
+
+    fn dbus_activation(&mut self, _: cosmic::dbus_activation::Message) -> Task<Message> {
+        match self.core.main_window_id() {
+            Some(id) => cosmic::iced::window::gain_focus(id),
+            None => Task::none(),
+        }
+    }
+
+    /// Returns only once a running session has put the monitors back.
+    fn on_app_exit(&mut self) -> Option<Message> {
+        self.job = None;
+        None
+    }
+
+    fn on_window_resize(&mut self, id: cosmic::iced::window::Id, width: f32, _: f32) {
+        if self.core.main_window_id() == Some(id) {
+            self.core.window.context_is_overlay = !drawer_beside(width, self.core.scale_factor());
+            // Brings the toolkit's own narrow-window flag up to date.
+            let shown = self.core.show_context();
+            self.core.set_show_context(shown);
+        }
+    }
+
+    fn context_drawer(&self) -> ContextDrawer<'_, Message> {
+        let about = widget::about(&self.about, |url| Message::OpenLink(url.to_string()));
+        widget::context_drawer(keys::space_presses(about), Message::About)
+    }
+
+    fn on_escape(&mut self) -> Task<Message> {
+        if self.removing.take().is_some() {
+            return Task::none();
+        }
+        if self.core.show_context() {
+            return self.update(Message::About);
+        }
+        self.update(Message::Cancel)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let every = if self.is_working() { 100 } else { 1000 };
+        let outputs = event::listen_with(|event, _, _| match event {
+            event::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Output(change, output))) => {
+                let name = match change {
+                    wayland::OutputEvent::Created(info) => Some(info?.name?),
+                    wayland::OutputEvent::InfoUpdate(info) => Some(info.name?),
+                    wayland::OutputEvent::Removed => None,
+                };
+                Some(Message::Output(output, name))
+            }
+            event::Event::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
+            _ => None,
+        });
+        Subscription::batch([
+            cosmic::iced::time::every(Duration::from_millis(every)).map(|_| Message::Tick),
+            outputs,
+        ])
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        let page = std::mem::discriminant(&self.page);
+        let task = self.handle(message);
+        if std::mem::discriminant(&self.page) == page {
+            return task;
+        }
+        // Every page starts at its top.
+        self.scrolled = AbsoluteOffset::default();
+        Task::batch([task, scroll_to(PAGE.clone(), self.scrolled.into())])
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
@@ -1208,6 +1334,7 @@ impl App {
                 Some(row.into())
             }
             Page::Comparing(compare) if compare.ending.is_none() => compare.buttons(),
+            Page::Results(results) => Some(results::buttons(results)),
             _ => None,
         }
     }
@@ -1536,16 +1663,20 @@ impl App {
     fn under_toast<'a>(&'a self, content: Element<'a, Message>) -> Element<'a, Message> {
         let none = widget::Space::new().width(Length::Shrink).height(Length::Shrink);
         let toast = self
-            .undo
-            .as_deref()
-            .map_or_else(|| none.into(), |said| self.toast(said));
+            .toast
+            .as_ref()
+            .map_or_else(|| none.into(), |toast| self.toast(toast));
         cosmic::iced::widget::stack![content, toast].into()
     }
 
-    fn toast<'a>(&self, said: &'a str) -> Element<'a, Message> {
+    fn toast<'a>(&self, toast: &'a Toast) -> Element<'a, Message> {
+        let (said, back, message) = match toast {
+            Toast::Deleted(said) => (said.as_str(), "Undo", Message::UndoRemove),
+            Toast::Undone => ("Calibration undone", "Bring back", Message::BringBack),
+        };
         let spacing = cosmic::theme::active().cosmic().spacing;
         let buttons = widget::row::with_children(vec![
-            widget::button::text("Undo").on_press(Message::UndoRemove).into(),
+            widget::button::text(back).on_press(message).into(),
             widget::button::icon(widget::icon::from_name("window-close-symbolic"))
                 .on_press(Message::CloseToast)
                 .into(),
@@ -1933,7 +2064,7 @@ mod tests {
         let _ = app.update(Message::AskRemoveSetup(1));
         let _ = app.update(Message::AskRemoveSetup(1));
         assert!(app.removing.is_none(), "no question");
-        assert_eq!(app.undo.as_deref(), Some("2 setups deleted"));
+        assert_eq!(app.toast, Some(Toast::Deleted("2 setups deleted".into())));
         assert_eq!(names(&app), [setup::BEFORE]);
 
         let _ = app.update(Message::UndoRemove);
@@ -1945,13 +2076,13 @@ mod tests {
     fn a_deletion_becomes_final_when_its_own_time_is_up_or_the_toast_is_closed() {
         let (mut app, _temp) = app("expiry");
         let _ = app.update(Message::AskRemoveSetup(1));
-        let first = app.removal_number;
+        let first = app.toast_number;
         let _ = app.update(Message::AskRemoveSetup(1));
-        let _ = app.update(Message::RemovalExpired(first));
+        let _ = app.update(Message::ToastExpired(first));
         assert_eq!(kept(&app), ["Day", "Night"], "an older toast's timer is ignored");
-        let _ = app.update(Message::RemovalExpired(app.removal_number));
+        let _ = app.update(Message::ToastExpired(app.toast_number));
         assert!(kept(&app).is_empty());
-        assert!(app.undo.is_none());
+        assert!(app.toast.is_none());
 
         let (mut app, _temp) = self::app("closed");
         let _ = app.update(Message::AskRemoveSetup(1));
@@ -1959,12 +2090,69 @@ mod tests {
         assert!(kept(&app).is_empty());
     }
 
+    /// The app with a result stored by an earlier run, and its displays found.
+    fn waiting(test: &str) -> (App, Temp) {
+        let (mut app, temp) = app(test);
+        let data = app.dirs.as_ref().unwrap().data.clone();
+        let built = temp.0.join("built.icc");
+        std::fs::write(&built, "profile").unwrap();
+        std::fs::write(built.with_extension("ti3"), "readings").unwrap();
+        let display = unfinished::Display {
+            key: "SIM-WIDE".into(),
+            name: "Wide-gamut display".into(),
+            record: words::tests::record(1, Kind::Calibration),
+            state: None,
+        };
+        unfinished::save(&data, vec![display], &[built]).unwrap();
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        (app, temp)
+    }
+
+    fn asked(app: &App) -> bool {
+        matches!(&app.page, Page::Results(r) if r.undecided)
+    }
+
+    #[test]
+    fn a_result_left_by_an_earlier_run_is_asked_about_and_escape_does_not_answer() {
+        let (mut app, _temp) = waiting("asked");
+        assert!(asked(&app));
+        let _ = app.on_escape();
+        let _ = app.update(Message::Cancel);
+        assert!(asked(&app), "only Keep and Undo answer");
+    }
+
+    #[test]
+    fn an_undone_result_can_be_brought_back_until_the_toast_is_gone() {
+        let (mut app, _temp) = waiting("back");
+        let data = app.dirs.as_ref().unwrap().data.clone();
+        let _ = app.update(Message::Command(Command::Undo));
+        assert!(matches!(app.page, Page::Home));
+        assert_eq!(app.toast, Some(Toast::Undone));
+        let _ = app.update(Message::BringBack);
+        assert!(asked(&app));
+        assert!(!unfinished::load(&data).unwrap().undone);
+
+        let _ = app.update(Message::Command(Command::Undo));
+        let _ = app.update(Message::ToastExpired(app.toast_number));
+        assert_eq!(unfinished::load(&data), None);
+    }
+
+    #[test]
+    fn a_new_page_starts_at_its_top() {
+        let (mut app, _temp) = app("top");
+        let _ = app.update(Message::Scrolled(AbsoluteOffset { x: 0.0, y: 300.0 }));
+        let _ = app.update(Message::Expert);
+        assert_eq!(app.scrolled.y, 300.0, "the same page stays where it was");
+        let _ = app.update(Message::ByEye);
+        assert_eq!(app.scrolled.y, 0.0);
+    }
+
     #[test]
     fn a_deletion_from_before_the_app_closed_is_offered_again() {
         let (mut app, _temp) = app("reopened");
         setup::set_aside(&app.dirs.as_ref().unwrap().data, "Day").unwrap();
         let _ = app.offer_undo();
-        assert_eq!(app.undo.as_deref(), Some("Deleted “Day”"));
+        assert_eq!(app.toast, Some(Toast::Deleted("Deleted “Day”".into())));
     }
 
     #[test]

@@ -194,7 +194,7 @@ pub fn apply(setup: &Setup, rig: &mut dyn Rig, displays: &[DisplayPlan], dirs: &
     session::finish(result, rig, displays, &snapshots, &dirs.recovery, &never).map(|_| ())
 }
 
-fn set_all(
+pub(crate) fn set_all(
     setup: &Setup,
     rig: &mut dyn Rig,
     displays: &[DisplayPlan],

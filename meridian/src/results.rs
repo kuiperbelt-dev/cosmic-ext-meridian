@@ -18,6 +18,8 @@ pub struct Results {
     ranges: Option<Handle>,
     /// They were just made, and the user is to keep or undo them.
     pub undecided: bool,
+    /// What Keep does, where the measuring is long over.
+    pub note: Option<&'static str>,
     /// A sample of each display's line, then of sRGB's.
     legends: Vec<Handle>,
 }
@@ -39,29 +41,36 @@ impl Results {
                 .collect(),
             shown,
             undecided,
+            note: None,
         }
     }
 }
 
-pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
-    let buttons: Vec<Element<'_, Message>> = if results.undecided {
+/// The row that stays in sight under the results.
+pub fn buttons(results: &Results) -> Element<'_, Message> {
+    let answer = |command| Message::Command(command);
+    let mut row: Vec<Element<'_, Message>> = if results.undecided {
         vec![
             widget::button::standard("Undo")
-                .on_press(Message::Command(Command::Undo))
+                .on_press(answer(Command::Undo))
                 .into(),
+            widget::space::horizontal().into(),
             widget::button::suggested("Keep")
-                .on_press(Message::Command(Command::Keep))
+                .on_press(answer(Command::Keep))
                 .into(),
         ]
     } else {
-        vec![widget::button::suggested("Done").on_press(Message::Dismiss).into()]
+        vec![
+            widget::space::horizontal().into(),
+            widget::button::suggested("Done").on_press(Message::Dismiss).into(),
+        ]
     };
-    let head = widget::row::with_children(vec![
-        widget::text::title3(results.title).width(Length::Fill).into(),
-        widget::row::with_children(buttons).spacing(8).into(),
-    ])
-    .align_y(Alignment::Center);
-    let mut page: Vec<Element<'_, Message>> = vec![head.into()];
+    widget::row::with_children(std::mem::take(&mut row)).spacing(8).into()
+}
+
+pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
+    let mut page: Vec<Element<'_, Message>> = vec![widget::text::title3(results.title).into()];
+    page.extend(results.note.map(|n| widget::text::body(n).into()));
     if let [(_, a), (_, b)] = results.shown.as_slice()
         && !a.matched_with.is_empty()
     {

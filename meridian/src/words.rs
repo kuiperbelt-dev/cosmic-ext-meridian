@@ -281,12 +281,12 @@ pub fn chromaticity(c: Chromaticity) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use meridian_core::color::{D50, D65};
     use meridian_hw::store::Accuracy;
 
-    fn record(taken_at: u64, kind: Kind) -> Record {
+    pub(crate) fn record(taken_at: u64, kind: Kind) -> Record {
         let target = Goal::Accurate.target();
         Record {
             taken_at,

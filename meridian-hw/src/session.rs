@@ -27,7 +27,7 @@ use crate::setup;
 use crate::spotread::Ask;
 use crate::store::{Accuracy, Checked, Kind, Pair, Record};
 use crate::tint::{self, Ramps, Tint};
-use crate::{recovery, store};
+use crate::{recovery, store, unfinished};
 
 /// The MCCS color preset for sRGB.
 pub const SRGB_PRESET: u16 = 0x01;
@@ -282,7 +282,7 @@ pub fn run(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Ending> {
     };
     let result = session
         .displays(rig, &work, &mut snapshots)
-        .and_then(|done| session.review(done));
+        .and_then(|done| session.review(rig, done));
     let _ = fs::remove_dir_all(&work);
     finish(result, rig, &plan.displays, &snapshots, &plan.dirs.recovery, &ch.cancel)
 }
@@ -1003,7 +1003,7 @@ impl Session<'_> {
         Ok(Finished { index, record, profile })
     }
 
-    fn review(&mut self, finished: Vec<Finished>) -> Result<Ending> {
+    fn review(&mut self, rig: &mut dyn Rig, finished: Vec<Finished>) -> Result<Ending> {
         let data = &self.plan.dirs.data;
         let name = |f: &Finished| self.plan.displays[f.index].key.clone();
         let records = finished.iter().map(|f| (f.index, f.record.clone())).collect();
@@ -1017,6 +1017,18 @@ impl Session<'_> {
                 .context("the window closed")?;
             return Ok(Ending::Kept);
         }
+        let shown: Vec<DisplayPlan> = finished.iter().map(|f| self.plan.displays[f.index].clone()).collect();
+        let states = setup::read(rig, &shown);
+        let waiting = finished.iter().zip(&shown).map(|(f, d)| unfinished::Display {
+            key: d.key.clone(),
+            name: d.name.clone(),
+            record: f.record.clone(),
+            state: states.get(&d.key).copied(),
+        });
+        let waiting = waiting.collect();
+        let built: Vec<PathBuf> = finished.iter().map(|f| f.profile.clone()).collect();
+        // Stored before the question, so no answer or lack of one loses the run.
+        unfinished::save(data, waiting, &built).context("the result could not be stored")?;
         self.ch
             .events
             .send(Event::Review(records))
@@ -1024,37 +1036,17 @@ impl Session<'_> {
         loop {
             match self.ch.commands.recv_timeout(Duration::from_millis(100)) {
                 Ok(Command::Keep) => break,
-                Ok(Command::Undo) => return Ok(Ending::Undone),
+                Ok(Command::Undo) => {
+                    unfinished::set_undone(data, true)?;
+                    return Ok(Ending::Undone);
+                }
                 Ok(Command::Continue) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => bail!("the window closed"),
             }
             // After the answer, so that Keep counts even if the window closes right away.
             self.check_cancel()?;
         }
-        let mut added = Vec::new();
-        let kept = self.keep(&finished, &mut added);
-        if kept.is_err() {
-            // The monitors go back too, so nothing may say they are calibrated.
-            for file in added {
-                let _ = fs::remove_file(file);
-            }
-        }
-        kept.map(|()| Ending::Kept)
-    }
-
-    /// Installs the profiles and stores the results, listing every new file in `added`.
-    fn keep(&self, finished: &[Finished], added: &mut Vec<PathBuf>) -> Result<()> {
-        let data = &self.plan.dirs.data;
-        for f in finished {
-            let key = &self.plan.displays[f.index].key;
-            let raw = data.join(key).join(format!("{:012}.ti3", f.record.taken_at));
-            install(&f.profile.with_extension("ti3"), &raw, added).context("could not store the measurements")?;
-            install(&f.profile, &f.record.profile, added).context("could not install the profile")?;
-        }
-        for f in finished {
-            added.push(store::add(data, &self.plan.displays[f.index].key, &f.record)?);
-        }
-        Ok(())
+        unfinished::install(data).map(|()| Ending::Kept)
     }
 }
 
@@ -1082,20 +1074,6 @@ fn white_at(
         control.set_gains(slot.gains)?;
     }
     Ok(white)
-}
-
-/// Copies a file so that the new name never holds part of it.
-fn install(from: &Path, to: &Path, added: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    if let Some(dir) = to.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let partial = to.with_extension("partial");
-    added.push(partial.clone());
-    fs::copy(from, &partial)?;
-    fs::File::open(&partial)?.sync_all()?;
-    fs::rename(&partial, to)?;
-    added.push(to.to_path_buf());
-    Ok(())
 }
 
 /// The preset, brightness and gains a display is set to, where it can tell.
@@ -1877,6 +1855,95 @@ mod tests {
         let e = format!("{:#}", run.result.as_ref().unwrap_err());
         assert!(e.contains("could not save"), "{e}");
         assert_eq!(run.rig.panel(0).with(|m| m.state()), before);
+    }
+
+    /// Runs a plan up to the question, then closes the window. Returns what was on disk when
+    /// the question came.
+    fn closed_at_review(rig: &mut FakeRig, p: &Plan) -> (Ending, Option<unfinished::Unfinished>) {
+        let (events, inbox) = channel();
+        let (answers, commands) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ch = Channels {
+            events,
+            commands,
+            cancel: cancel.clone(),
+        };
+        let data = p.dirs.data.clone();
+        let user = std::thread::spawn(move || {
+            let mut stored = None;
+            for event in inbox {
+                match event {
+                    Event::Step {
+                        step: Step::Place { .. },
+                        ..
+                    } => drop(answers.send(Command::Continue)),
+                    Event::Review(_) => {
+                        stored = unfinished::load(&data);
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+            stored
+        });
+        let ending = run(p, rig, &ch).unwrap();
+        drop(ch);
+        (ending, user.join().unwrap())
+    }
+
+    #[test]
+    fn a_result_left_unanswered_can_be_kept_later() {
+        let mut rig = FakeRig::two_displays();
+        let p = plan(&rig, Goal::Vivid, dirs("later"));
+        let before = [0, 1].map(|i| rig.panel(i).with(|m| m.state()));
+        let (ending, stored) = closed_at_review(&mut rig, &p);
+        assert_eq!(ending, Ending::Canceled);
+        assert_eq!([0, 1].map(|i| rig.panel(i).with(|m| m.state())), before);
+        assert_eq!(installed(&p.dirs), 0, "nothing is in use before it is kept");
+        let stored = stored.expect("on disk when the question comes");
+        assert!(!stored.undone);
+        assert_eq!(unfinished::load(&p.dirs.data), Some(stored.clone()));
+        let keys: Vec<&str> = p.displays.iter().map(|d| d.key.as_str()).collect();
+        assert!(store::history(&p.dirs.data, keys[0]).is_empty());
+
+        unfinished::keep(&mut rig, &p.displays, &p.dirs).unwrap();
+        for (i, d) in stored.displays.iter().enumerate() {
+            let now = PanelState::read(&mut rig.panel(i).control()).unwrap();
+            assert!(d.state.unwrap().looks_like(&now), "{now:?}");
+            assert_eq!(store::history(&p.dirs.data, &d.key), std::slice::from_ref(&d.record));
+            assert!(d.record.profile.exists());
+        }
+        assert_eq!(unfinished::load(&p.dirs.data), None);
+        assert_eq!(recovery::load(&p.dirs.recovery, &p.displays[0]).unwrap(), None);
+        let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
+    }
+
+    #[test]
+    fn keeping_later_is_all_or_nothing() {
+        let mut rig = FakeRig::two_displays();
+        let p = plan(&rig, Goal::Vivid, dirs("later-fails"));
+        let before = [0, 1].map(|i| rig.panel(i).with(|m| m.state()));
+        closed_at_review(&mut rig, &p);
+        // A file where the second display's folder belongs.
+        fs::write(p.dirs.data.join(&p.displays[1].key), "").unwrap();
+        assert!(unfinished::keep(&mut rig, &p.displays, &p.dirs).is_err());
+        assert_eq!([0, 1].map(|i| rig.panel(i).with(|m| m.state())), before);
+        assert_eq!(installed(&p.dirs), 0);
+        assert!(store::history(&p.dirs.data, &p.displays[0].key).is_empty());
+        assert!(unfinished::load(&p.dirs.data).is_some(), "it can be tried again");
+        let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
+    }
+
+    #[test]
+    fn undo_can_be_taken_back_and_keep_leaves_nothing_waiting() {
+        for (name, answer) in [("waits-undo", Command::Undo), ("waits-keep", Command::Keep)] {
+            let rig = FakeRig::two_displays();
+            let p = plan(&rig, Goal::Vivid, dirs(name));
+            let run = play(rig, p, answer, None);
+            run.result.as_ref().unwrap();
+            let waiting = unfinished::load(&run.dirs.data).map(|u| u.undone);
+            assert_eq!(waiting, (answer == Command::Undo).then_some(true), "{name}");
+        }
     }
 
     #[test]

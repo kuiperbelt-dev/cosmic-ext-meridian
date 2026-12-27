@@ -128,8 +128,9 @@ Enter on the colored screen.
 - **Colors**: each square is one test color, the wanted one on the left and the measured one on the right. A
   visible seam means that color is off. The accuracy line applies to apps that use the profile.
 
-**Keep** installs the profile and leaves the monitor as it is now. **Undo** puts the monitor back. Esc or
-closing the window at this point is the same as Undo.
+**Keep** installs the profile and leaves the monitor as it is now. **Undo** puts the monitor back, and **Bring
+back** in the message that follows shows the result again. Closing the window also puts the monitor back, and
+Meridian asks about the result again when you next open it.
 
 Later, **Results** on a display's line shows its last result again.
 
@@ -259,7 +260,6 @@ With several meters plugged in, ArgyllCMS's first one is used. Reports about unt
 | Key | Does |
 |---|---|
 | Esc | Stops a run or match and puts the settings back |
-| Esc | On a new result, the same as **Undo** |
 | Esc | Closes the About panel, or leaves the warm-up and result pages |
 | Tab, Shift+Tab | Moves to the next or previous button or field |
 | Space or Enter | Presses the button that has the keyboard |

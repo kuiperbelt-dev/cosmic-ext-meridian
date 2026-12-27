@@ -19,7 +19,7 @@ use meridian_hw::session::{Channels, Command, Dirs, DisplayPlan, Ending, Event, 
 use meridian_hw::setup::{self, Setup, States};
 use meridian_hw::spotread::Ask;
 use meridian_hw::tint::Ramps;
-use meridian_hw::{monitor, patch, recovery};
+use meridian_hw::{monitor, patch, recovery, unfinished};
 
 /// A running session. Dropping it cancels, and returns once every monitor is put back.
 pub struct Job<E = Event, C = Command> {
@@ -189,6 +189,13 @@ impl Rig for DemoRig {
     fn ramps(&mut self, display: &DisplayPlan) -> Box<dyn Ramps> {
         self.fake.ramps(display)
     }
+}
+
+/// Installs a result whose run has ended, setting the monitors as it was measured.
+pub fn keep_unfinished(displays: &[DisplayPlan], demo: bool, dirs: &Dirs) -> Result<()> {
+    with_monitors(demo, || {
+        unfinished::keep(rig(demo, dirs, &Arc::default()).as_mut(), displays, dirs)
+    })
 }
 
 /// How the displays are set now.

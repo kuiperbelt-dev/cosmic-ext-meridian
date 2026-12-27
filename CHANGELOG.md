@@ -2,6 +2,8 @@
 
 ## 0.1.4 (not released yet)
 
+- A finished calibration is kept until you answer: closing the window brings it back next time, Esc no longer undoes it, and Undo can be taken back.
+- Keep and Undo stay in sight, and every page opens at its top.
 - A display is marked calibrated only when its white and brightness came out right, and the result says why when not.
 - In a wide window, About opens beside the page.
 - About is a row at the end of the page.
