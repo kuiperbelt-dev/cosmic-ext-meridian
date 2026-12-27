@@ -911,14 +911,13 @@ impl Session<'_> {
             let balance = balance(xyz, target);
             self.step(Step::Guide { balance, colors })?;
             let advice = balance.advice(colors);
+            // Short, to stay on one line above the bars.
             let instruction = if advice == "On target" {
                 "On target. Press Continue".into()
-            } else if colors {
-                advice
-            } else if built_in {
-                "Use the brightness keys until the bar is in the middle".into()
+            } else if built_in && !colors {
+                format!("{advice} with its keys")
             } else {
-                "Use the monitor's buttons until the bar is in the middle".into()
+                advice
             };
             // The patch may cover the window, so it says everything the window does.
             let mut scene = self.scene([255; 3], "", "Enter continues. Esc stops");
