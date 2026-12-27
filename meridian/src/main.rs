@@ -40,7 +40,7 @@ use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Ev
 use meridian_hw::setup::{self, Setup, States};
 use meridian_hw::spotread::{self, MeterInfo};
 use meridian_hw::store::{self, ByEye, Kind, Record};
-use meridian_hw::unfinished;
+use meridian_hw::unfinished::{self, Unfinished};
 
 use eye::Compare;
 use job::Job;
@@ -227,8 +227,8 @@ struct Found {
 enum Toast {
     /// Setups were deleted.
     Deleted(String),
-    /// A calibration was answered with Undo.
-    Undone,
+    /// A calibration was answered with Undo. Names the stored result.
+    Undone(String),
     /// A calibration was kept.
     Kept,
     ProfileRemoved,
@@ -241,8 +241,10 @@ struct App {
     toast: Option<Toast>,
     /// Which toast is up, so an older one's timer is ignored.
     toast_number: u32,
-    /// A result from before the app started has been looked for.
+    /// A result undone before the app started has been looked for.
     offered: bool,
+    /// The name of the stored result that is on screen or was last answered.
+    result: String,
     /// What to calibrate once the running job has put the settings back.
     again: Option<Option<usize>>,
     about: cosmic::widget::about::About,
@@ -475,6 +477,17 @@ impl App {
         self.tell(Toast::Deleted(said))
     }
 
+    /// Offers what was removed and can still be put back: setups first, and profiles once
+    /// no other toast is up.
+    fn offer_removed(&mut self) -> Task<Message> {
+        let setups = self.offer_undo();
+        let profiles = self.dirs.as_ref().map_or(0, |d| store::removed_profile_count(&d.data));
+        match self.toast {
+            None if profiles > 0 => self.tell(Toast::ProfileRemoved),
+            _ => setups,
+        }
+    }
+
     /// Ends the toast, and with it the way back.
     fn end_toast(&mut self) {
         let was = self.toast.clone();
@@ -482,7 +495,7 @@ impl App {
         let Some(dirs) = &self.dirs else { return };
         let done = match was {
             Some(Toast::Deleted(_)) => setup::forget_removed(&dirs.data),
-            Some(Toast::Undone) => unfinished::discard(&dirs.data),
+            Some(Toast::Undone(id)) => unfinished::discard(&dirs.data, &id),
             Some(Toast::ProfileRemoved) => store::forget_removed_profiles(&dirs.data),
             Some(Toast::Kept) | None => Ok(()),
         };
@@ -491,15 +504,23 @@ impl App {
         }
     }
 
-    /// Shows a result that waits for its answer, if all its displays are connected.
-    fn show_unfinished(&mut self) {
-        let Some(waiting) = self.dirs.as_ref().and_then(|d| unfinished::load(&d.data)) else {
-            return;
-        };
+    /// All the displays of a stored result are connected.
+    fn all_here(&self, waiting: &Unfinished) -> bool {
         let connected = |key: &str| self.displays.iter().any(|d| d.plan.key == key);
-        if !waiting.displays.iter().all(|d| connected(&d.key)) {
-            return;
+        waiting.displays.iter().all(|d| connected(&d.key))
+    }
+
+    /// Shows the newest result that waits for its answer and has all its displays connected.
+    /// Those of other displays go on waiting.
+    fn show_unfinished(&mut self) {
+        let waiting = self.dirs.as_ref().map_or_else(Vec::new, |d| unfinished::all(&d.data));
+        if let Some(found) = waiting.into_iter().find(|w| !w.undone && self.all_here(w)) {
+            self.show_result(found);
         }
+    }
+
+    fn show_result(&mut self, waiting: Unfinished) {
+        self.result = waiting.id();
         let shown = waiting
             .displays
             .into_iter()
@@ -553,12 +574,12 @@ impl App {
         let Some(dirs) = self.dirs.clone() else {
             return Task::none();
         };
-        let (plans, demo) = (self.plans(), self.demo);
+        let (plans, demo, id) = (self.plans(), self.demo, self.result.clone());
         self.switching = true;
         self.page = Page::Ending("Installing the profile");
         cosmic::task::future(async move {
             let done = tokio::task::spawn_blocking(move || {
-                job::keep_unfinished(&plans, demo, &dirs).map_err(|e| format!("{e:#}"))
+                job::keep_unfinished(&plans, demo, &dirs, &id).map_err(|e| format!("{e:#}"))
             });
             Message::KeptLater(done.await.unwrap_or_else(|e| Err(e.to_string())))
         })
@@ -748,6 +769,9 @@ impl App {
                         false => "Calibration finished",
                     };
                     self.notify(title);
+                    if !self.checking {
+                        self.result = unfinished::id(shown.iter().map(|(key, ..)| key.as_str()));
+                    }
                     self.page = Page::Results(Results::new(title, shown, !self.checking));
                 }
             }
@@ -779,7 +803,7 @@ impl App {
                 self.look_for_left_changed();
                 return match again {
                     Some(only) => self.handle(Message::Calibrate(only)),
-                    None => self.tell(Toast::Undone),
+                    None => self.tell(Toast::Undone(self.result.clone())),
                 };
             }
             Ok(_) => {}
@@ -806,13 +830,17 @@ impl App {
                     })
                     .collect();
                 self.reload_history();
-                if !std::mem::replace(&mut self.offered, true)
-                    && let Some(waiting) = self.dirs.as_ref().and_then(|d| unfinished::load(&d.data))
-                {
-                    if waiting.undone {
-                        return self.tell(Toast::Undone);
-                    }
+                let first = !std::mem::replace(&mut self.offered, true);
+                // A display connected later brings its waiting result with it.
+                if matches!(self.page, Page::Home) && self.job.is_none() {
                     self.show_unfinished();
+                }
+                let waiting = self.dirs.as_ref().map_or_else(Vec::new, |d| unfinished::all(&d.data));
+                if first
+                    && matches!(self.page, Page::Home)
+                    && let Some(undone) = waiting.iter().find(|w| w.undone)
+                {
+                    return self.tell(Toast::Undone(undone.id()));
                 }
             }
             Message::Meter(found) => {
@@ -935,12 +963,12 @@ impl App {
                         Command::Keep => return self.keep_later(),
                         Command::Undo => {
                             if let Some(dirs) = &self.dirs
-                                && let Err(e) = unfinished::set_undone(&dirs.data, true)
+                                && let Err(e) = unfinished::set_undone(&dirs.data, &self.result, true)
                             {
                                 self.notice = Some(format!("Your changes could not be saved: {e}"));
                             }
                             self.page = Page::Home;
-                            return self.tell(Toast::Undone);
+                            return self.tell(Toast::Undone(self.result.clone()));
                         }
                         Command::Continue | Command::StartOver | Command::BrightnessOnly => {}
                     }
@@ -1171,13 +1199,18 @@ impl App {
                 }
             }
             Message::BringBack => {
+                let Some(Toast::Undone(id)) = self.toast.clone() else {
+                    return Task::none();
+                };
                 self.drop_toast();
-                if let Some(dirs) = &self.dirs
-                    && let Err(e) = unfinished::set_undone(&dirs.data, false)
-                {
-                    self.notice = Some(format!("Your changes could not be saved: {e}"));
+                if let Some(dirs) = self.dirs.clone() {
+                    if let Err(e) = unfinished::set_undone(&dirs.data, &id, false) {
+                        self.notice = Some(format!("Your changes could not be saved: {e}"));
+                    }
+                    if let Some(waiting) = unfinished::load(&dirs.data, &id).filter(|w| self.all_here(w)) {
+                        self.show_result(waiting);
+                    }
                 }
-                self.show_unfinished();
             }
             Message::KeptLater(result) => {
                 self.switching = false;
@@ -1233,11 +1266,16 @@ impl App {
                     let all = setup::put_back_removed(&dirs.data);
                     self.change_setups(all);
                 }
+                return self.offer_removed();
             }
-            Message::CloseToast => self.end_toast(),
+            Message::CloseToast => {
+                self.end_toast();
+                return self.offer_removed();
+            }
             Message::ToastExpired(number) => {
                 if number == self.toast_number {
                     self.end_toast();
+                    return self.offer_removed();
                 }
             }
             Message::CloseWarning => self.notice = None,
@@ -1332,6 +1370,7 @@ impl cosmic::Application for App {
             toast: None,
             toast_number: 0,
             offered: false,
+            result: String::new(),
             again: None,
             setup_name: String::new(),
             switching: false,
@@ -1355,12 +1394,7 @@ impl cosmic::Application for App {
         };
         let displays = app.look_for_displays();
         // Setups and profiles removed just before the app closed can still be put back.
-        let removed = app.dirs.as_ref().map_or(0, |d| store::removed_profile_count(&d.data));
-        let profiles = match removed {
-            0 => Task::none(),
-            _ => app.tell(Toast::ProfileRemoved),
-        };
-        let undo = Task::batch([profiles, app.offer_undo()]);
+        let undo = app.offer_removed();
         (app, Task::batch([title, displays, undo]))
     }
 
@@ -1929,7 +1963,7 @@ impl App {
     fn toast<'a>(&self, toast: &'a Toast) -> Element<'a, Message> {
         let (said, back, message) = match toast {
             Toast::Deleted(said) => (said.as_str(), "Undo", Message::UndoRemove),
-            Toast::Undone => ("Calibration undone", "Bring back", Message::BringBack),
+            Toast::Undone(_) => ("Calibration undone", "Bring back", Message::BringBack),
             Toast::Kept => ("Calibration kept", "Show profile in Files", Message::ShowProfiles),
             Toast::ProfileRemoved => ("Profile removed", "Undo", Message::UndoProfiles),
         };
@@ -2446,14 +2480,14 @@ mod tests {
         let data = app.dirs.as_ref().unwrap().data.clone();
         let _ = app.update(Message::Command(Command::Undo));
         assert!(matches!(app.page, Page::Home));
-        assert_eq!(app.toast, Some(Toast::Undone));
+        assert_eq!(app.toast, Some(Toast::Undone("SIM-WIDE".into())));
         let _ = app.update(Message::BringBack);
         assert!(asked(&app));
-        assert!(!unfinished::load(&data).unwrap().undone);
+        assert!(!unfinished::load(&data, "SIM-WIDE").unwrap().undone);
 
         let _ = app.update(Message::Command(Command::Undo));
         let _ = app.update(Message::ToastExpired(app.toast_number));
-        assert_eq!(unfinished::load(&data), None);
+        assert!(unfinished::all(&data).is_empty());
     }
 
     #[test]
@@ -2536,6 +2570,40 @@ mod tests {
             let _ = app.follow_job();
         }
         assert_eq!(app.again, None);
+    }
+
+    #[test]
+    fn a_profile_removed_before_the_app_closed_can_still_be_put_back() {
+        for setup_too in [false, true] {
+            let (mut app, temp) = app(&format!("reopened-profile-{setup_too}"));
+            let data = app.dirs.as_ref().unwrap().data.clone();
+            let profile = temp.0.join("meridian-A-1.icc");
+            std::fs::write(&profile, "p").unwrap();
+            store::remove_profiles(&data, std::slice::from_ref(&profile)).unwrap();
+            if setup_too {
+                setup::set_aside(&data, "Day").unwrap();
+            }
+            let _ = app.offer_removed();
+            if setup_too {
+                assert_eq!(app.toast, Some(Toast::Deleted("Deleted “Day”".into())));
+                let _ = app.update(Message::ToastExpired(app.toast_number));
+            }
+            assert_eq!(app.toast, Some(Toast::ProfileRemoved), "{setup_too}");
+            let _ = app.update(Message::UndoProfiles);
+            assert!(profile.exists(), "{setup_too}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_result_is_shown_once_its_display_is_connected() {
+        let (mut app, _temp) = waiting("later-connected");
+        app.page = Page::Home;
+        let mut found = job::find_displays(true);
+        found.remove(0);
+        let _ = app.update(Message::Displays(found));
+        assert!(!asked(&app));
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        assert!(asked(&app));
     }
 
     #[test]

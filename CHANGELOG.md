@@ -17,7 +17,7 @@
 - A Spyder without its data file asks for it first, and a result measured without it says so.
 - A meter that moves during measuring is noticed: Meridian asks for it back and repeats only those colors. If the display itself has changed, it offers to measure that display again.
 - A very bad result offers Measure again first.
-- A finished calibration is kept until you answer: closing the window brings it back next time, Esc no longer undoes it, and Undo can be taken back. It is kept only with every display it covers connected.
+- A finished calibration is kept until you answer: closing the window brings it back next time, or when its displays are connected again, Esc no longer undoes it, and Undo can be taken back. It is kept only with every display it covers connected.
 - Keep and Undo stay in sight, and every page opens at its top.
 - A display is marked calibrated only when its white and brightness came out right, and the result says why when not.
 - In a wide window, About opens beside the page.

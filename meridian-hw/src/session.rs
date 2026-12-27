@@ -1256,7 +1256,7 @@ impl Session<'_> {
         let waiting = waiting.collect();
         let built: Vec<PathBuf> = finished.iter().map(|f| f.profile.clone()).collect();
         // Stored before the question, so no answer or lack of one loses the run.
-        unfinished::save(data, waiting, &built).context("the result could not be stored")?;
+        let id = unfinished::save(data, waiting, &built).context("the result could not be stored")?;
         self.ch
             .events
             .send(Event::Review(records))
@@ -1265,7 +1265,7 @@ impl Session<'_> {
             match self.ch.commands.recv_timeout(Duration::from_millis(100)) {
                 Ok(Command::Keep) => break,
                 Ok(Command::Undo) => {
-                    unfinished::set_undone(data, true)?;
+                    unfinished::set_undone(data, &id, true)?;
                     return Ok(Ending::Undone);
                 }
                 Ok(Command::Continue | Command::BrightnessOnly | Command::StartOver)
@@ -1275,7 +1275,7 @@ impl Session<'_> {
             // After the answer, so that Keep counts even if the window closes right away.
             self.check_cancel()?;
         }
-        unfinished::install(data).map(|()| Ending::Kept)
+        unfinished::install(data, &id).map(|()| Ending::Kept)
     }
 }
 
@@ -2397,7 +2397,7 @@ mod tests {
                         ..
                     } => drop(answers.send(Command::Continue)),
                     Event::Review(_) => {
-                        stored = unfinished::load(&data);
+                        stored = unfinished::all(&data).pop();
                         cancel.store(true, Ordering::Relaxed);
                     }
                     _ => {}
@@ -2408,6 +2408,37 @@ mod tests {
         let ending = run(p, rig, &ch).unwrap();
         drop(ch);
         (ending, user.join().unwrap())
+    }
+
+    /// Keeps the one result that waits.
+    fn keep_waiting(rig: &mut FakeRig, displays: &[DisplayPlan], dirs: &Dirs) -> Result<()> {
+        let id = unfinished::all(&dirs.data).pop().context("nothing waits")?.id();
+        unfinished::keep(rig, displays, dirs, &id)
+    }
+
+    #[test]
+    fn a_result_waits_for_each_set_of_displays() {
+        let mut rig = FakeRig::two_displays();
+        let p = plan(&rig, Goal::Vivid, dirs("sets"));
+        let waiting = |p: &Plan| {
+            let mut all: Vec<String> = unfinished::all(&p.dirs.data).iter().map(|u| u.id()).collect();
+            all.sort();
+            all
+        };
+        let mut wide = p.clone();
+        wide.displays.truncate(1);
+        let mut standard = p.clone();
+        standard.displays.remove(0);
+        closed_at_review(&mut rig, &wide);
+        closed_at_review(&mut rig, &standard);
+        assert_eq!(waiting(&p), ["SIM-STANDARD", "SIM-WIDE"]);
+        // One of both covers them.
+        closed_at_review(&mut rig, &p);
+        assert_eq!(waiting(&p), ["SIM-STANDARD+SIM-WIDE"]);
+        // One of a single display leaves the other's part of that waiting.
+        closed_at_review(&mut rig, &wide);
+        assert_eq!(waiting(&p), ["SIM-STANDARD+SIM-WIDE", "SIM-WIDE"]);
+        let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
     }
 
     #[test]
@@ -2421,18 +2452,18 @@ mod tests {
         assert_eq!(installed(&p.dirs), 0, "nothing is in use before it is kept");
         let stored = stored.expect("on disk when the question comes");
         assert!(!stored.undone);
-        assert_eq!(unfinished::load(&p.dirs.data), Some(stored.clone()));
+        assert_eq!(unfinished::all(&p.dirs.data).pop(), Some(stored.clone()));
         let keys: Vec<&str> = p.displays.iter().map(|d| d.key.as_str()).collect();
         assert!(store::history(&p.dirs.data, keys[0]).is_empty());
 
-        unfinished::keep(&mut rig, &p.displays, &p.dirs).unwrap();
+        keep_waiting(&mut rig, &p.displays, &p.dirs).unwrap();
         for (i, d) in stored.displays.iter().enumerate() {
             let now = PanelState::read(&mut rig.panel(i).control()).unwrap();
             assert!(d.state.unwrap().looks_like(&now), "{now:?}");
             assert_eq!(store::history(&p.dirs.data, &d.key), std::slice::from_ref(&d.record));
             assert!(d.record.profile.exists());
         }
-        assert_eq!(unfinished::load(&p.dirs.data), None);
+        assert_eq!(unfinished::all(&p.dirs.data).pop(), None);
         assert_eq!(recovery::load(&p.dirs.recovery, &p.displays[0]).unwrap(), None);
         let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
     }
@@ -2443,12 +2474,12 @@ mod tests {
         let p = plan(&rig, Goal::Vivid, dirs("one-gone"));
         let before = [0, 1].map(|i| rig.panel(i).with(|m| m.state()));
         closed_at_review(&mut rig, &p);
-        let error = unfinished::keep(&mut rig, &p.displays[..1], &p.dirs).unwrap_err();
+        let error = keep_waiting(&mut rig, &p.displays[..1], &p.dirs).unwrap_err();
         assert!(error.to_string().contains("Standard display"), "{error:#}");
         assert_eq!([0, 1].map(|i| rig.panel(i).with(|m| m.state())), before);
         assert_eq!(installed(&p.dirs), 0);
         assert!(store::history(&p.dirs.data, &p.displays[0].key).is_empty());
-        assert!(unfinished::load(&p.dirs.data).is_some(), "it still waits");
+        assert!(unfinished::all(&p.dirs.data).pop().is_some(), "it still waits");
         let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
     }
 
@@ -2461,7 +2492,7 @@ mod tests {
         let stored = stored.expect("stored");
         assert!(stored.displays[0].silent && stored.displays[0].state.is_none());
         assert!(!stored.displays[1].silent);
-        let error = unfinished::keep(&mut rig, &p.displays, &p.dirs).unwrap_err();
+        let error = keep_waiting(&mut rig, &p.displays, &p.dirs).unwrap_err();
         assert!(error.to_string().contains("Wide-gamut display"), "{error:#}");
         assert_eq!(installed(&p.dirs), 0);
         let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
@@ -2475,11 +2506,11 @@ mod tests {
         closed_at_review(&mut rig, &p);
         // A file where the second display's folder belongs.
         fs::write(p.dirs.data.join(&p.displays[1].key), "").unwrap();
-        assert!(unfinished::keep(&mut rig, &p.displays, &p.dirs).is_err());
+        assert!(keep_waiting(&mut rig, &p.displays, &p.dirs).is_err());
         assert_eq!([0, 1].map(|i| rig.panel(i).with(|m| m.state())), before);
         assert_eq!(installed(&p.dirs), 0);
         assert!(store::history(&p.dirs.data, &p.displays[0].key).is_empty());
-        assert!(unfinished::load(&p.dirs.data).is_some(), "it can be tried again");
+        assert!(unfinished::all(&p.dirs.data).pop().is_some(), "it can be tried again");
         let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
     }
 
@@ -2490,7 +2521,7 @@ mod tests {
             let p = plan(&rig, Goal::Vivid, dirs(name));
             let run = play(rig, p, answer, None);
             run.result.as_ref().unwrap();
-            let waiting = unfinished::load(&run.dirs.data).map(|u| u.undone);
+            let waiting = unfinished::all(&run.dirs.data).pop().map(|u| u.undone);
             assert_eq!(waiting, (answer == Command::Undo).then_some(true), "{name}");
         }
     }

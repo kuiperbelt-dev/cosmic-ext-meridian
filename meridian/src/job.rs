@@ -204,9 +204,9 @@ impl Rig for DemoRig {
 }
 
 /// Installs a result whose run has ended, setting the monitors as it was measured.
-pub fn keep_unfinished(displays: &[DisplayPlan], demo: bool, dirs: &Dirs) -> Result<()> {
+pub fn keep_unfinished(displays: &[DisplayPlan], demo: bool, dirs: &Dirs, id: &str) -> Result<()> {
     with_monitors(demo, || {
-        unfinished::keep(rig(demo, dirs, &Arc::default()).as_mut(), displays, dirs)
+        unfinished::keep(rig(demo, dirs, &Arc::default()).as_mut(), displays, dirs, id)
     })
 }
 
