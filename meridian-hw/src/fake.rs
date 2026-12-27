@@ -32,6 +32,8 @@ struct Faults {
     unplugged: Cell<usize>,
     zero_tries: Cell<usize>,
     lose_next: Cell<bool>,
+    /// Readings until one fails.
+    lost_in: Cell<Option<usize>>,
     /// Readings until the meter slips off the display, where it stays until started again.
     slips_in: Cell<Option<usize>>,
     covering: Cell<usize>,
@@ -142,6 +144,11 @@ impl FakeRig {
     /// in place again.
     pub fn slip_meter_after(&self, readings: usize) {
         self.faults.slips_in.set(Some(readings));
+    }
+
+    /// After this many readings one fails, as when the plug comes out and goes back in.
+    pub fn lose_meter_after(&self, readings: usize) {
+        self.faults.lost_in.set(Some(readings));
     }
 
     /// The meter asks this many times for its cap at every start. All but the last try fail.
@@ -340,6 +347,14 @@ impl Meter for FakeMeter {
         std::thread::sleep(self.time);
         if self.faults.lose_next.take() {
             return Err(MeterError::Failed("the meter was unplugged".into()));
+        }
+        match self.faults.lost_in.get() {
+            Some(0) => {
+                self.faults.lost_in.set(None);
+                return Err(MeterError::Failed("the meter was unplugged".into()));
+            }
+            Some(n) => self.faults.lost_in.set(Some(n - 1)),
+            None => {}
         }
         match self.faults.readings_left.get() {
             Some(0) => return Err(MeterError::Failed("the meter was unplugged".into())),

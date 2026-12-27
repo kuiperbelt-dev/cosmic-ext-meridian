@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A meter unplugged while measuring is asked for again, and measuring goes on from there. Meter errors are in plain words.
 - Each display names the goal it was calibrated for, and what calibrating would change it to.
 - After Keep, a message offers to show the profile. A result has Show in Files, Copy path and Remove profile.
 - After going back to how the displays were, every display says so, and the Meridian profiles can be removed.

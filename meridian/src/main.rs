@@ -31,6 +31,7 @@ use cosmic::iced::{Alignment, Length, Size, Subscription};
 use cosmic::widget::ContextDrawer;
 use cosmic::widget::{self, settings as ui};
 use cosmic::{ApplicationExt as _, Element, theme};
+use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
 use meridian_core::goal::{Gamut, Goal};
 use meridian_hw::monitor;
@@ -48,6 +49,17 @@ use settings::{PATCH_COUNTS, Settings, WHITES};
 
 const APP_NAME: &str = "Meridian";
 const WARM_UP: Duration = Duration::from_secs(15 * 60);
+/// What to say about a run that stopped on an error.
+fn failure(e: &anyhow::Error) -> String {
+    let meter = e.is::<MeterError>() || matches!(e.downcast_ref(), Some(AdjustError::Meter(_)));
+    if meter {
+        say!("[{}] meridian: {e:#}", meridian_hw::session::now());
+        "The meter stopped answering. Unplug it, plug it in again and start over.".into()
+    } else {
+        format!("{e:#}")
+    }
+}
+
 /// How long a meter that is plugged in may take before that is said.
 const METER_PATIENCE: Duration = Duration::from_secs(20);
 /// How long a deleted setup can be put back.
@@ -711,7 +723,7 @@ impl App {
                 };
             }
             Ok(_) => {}
-            Err(e) => self.notice = Some(format!("{e:#}")),
+            Err(e) => self.notice = Some(failure(&e)),
         }
         self.page = Page::Home;
         self.look_for_left_changed();
@@ -2117,7 +2129,7 @@ impl App {
         }
         let mut parts = vec![self.desk(on.map(|d| d.key.as_str()), screen)];
         if let Step::Place { trouble } = step {
-            let again = *trouble == Some(Trouble::Moved);
+            let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost));
             let back = if again { "back on" } else { "on" };
             parts.push(
                 widget::text::title3(format!("Put the meter {back} the {name}"))
@@ -2130,6 +2142,7 @@ impl App {
                 }
                 Trouble::NoMeter => "The meter did not answer. Check that it is plugged in.",
                 Trouble::Moved => "The meter moved. Put it back near the middle, then continue.",
+                Trouble::Lost => "The meter was disconnected. Plug it in, put it back, then continue.",
             });
             parts.extend(wrong.map(|w| widget::warning(w).into()));
             parts.push(centered_text(
@@ -2179,6 +2192,9 @@ impl App {
             } else {
                 "Use the monitor's buttons until the bar is in the middle, then continue."
             }));
+            if !on.is_some_and(DisplayPlan::built_in) {
+                parts.push(widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into());
+            }
             let done = widget::button::suggested("Continue");
             let mut row: Vec<Element<'_, Message>> = Vec::new();
             if *colors {
@@ -2390,6 +2406,17 @@ mod tests {
             assert_eq!(matches!(app.page, Page::ChooseByEye), asks, "{adjustable:?}");
             assert_eq!(matches!(app.page, Page::Comparing(_)), !asks, "{adjustable:?}");
         }
+    }
+
+    #[test]
+    fn a_meter_that_stops_answering_is_said_in_plain_words() {
+        for error in [
+            anyhow::Error::from(MeterError::Failed("spotread ended".into())),
+            AdjustError::Meter(MeterError::Failed("spotread ended".into())).into(),
+        ] {
+            assert!(failure(&error).starts_with("The meter stopped answering"));
+        }
+        assert_eq!(failure(&anyhow::anyhow!("no room")), "no room");
     }
 
     #[test]

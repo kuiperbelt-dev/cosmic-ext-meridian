@@ -154,6 +154,8 @@ pub enum Trouble {
     NoMeter,
     /// White no longer reads as it did, part way through measuring.
     Moved,
+    /// The meter stopped answering part way through measuring.
+    Lost,
 }
 
 /// Two readings of the same white, as near as a meter left in place takes them.
@@ -957,25 +959,38 @@ impl Session<'_> {
         let mut samples = Vec::with_capacity(total);
         while samples.len() < total {
             let good = samples.len();
-            let mut read = Vec::new();
-            for (done, &rgb) in patches.iter().enumerate().skip(good).take(WHITE_EVERY) {
-                let progress = self.step(step(done, total, rgb))?;
-                let mut scene = self.scene(rgb, title, "Esc stops");
-                scene.progress = Some(progress);
-                station.screen.show(scene.clone())?;
-                let xyz = meter.read()?;
-                read.push((Sample { rgb, xyz }, scene));
-            }
-            let mut scene = read.last().map(|(_, scene)| scene.clone()).unwrap_or_default();
-            scene.rgb = [255; 3];
-            station.screen.show(scene)?;
-            if same_white(meter.read()?, white) {
-                samples.extend(read.into_iter().map(|(sample, _)| sample));
-            } else {
-                // A changed brightness or a tint is named as what it is.
-                self.guard(station)?;
-                self.place_again(rig, station, meter, Trouble::Moved, white)?;
-            }
+            let block = (|| -> Result<(Vec<Sample>, Xyz)> {
+                let mut read = Vec::new();
+                let mut last = Scene::default();
+                for (done, &rgb) in patches.iter().enumerate().skip(good).take(WHITE_EVERY) {
+                    let progress = self.step(step(done, total, rgb))?;
+                    let mut scene = self.scene(rgb, title, "Esc stops");
+                    scene.progress = Some(progress);
+                    station.screen.show(scene.clone())?;
+                    last = scene;
+                    let xyz = meter.read()?;
+                    read.push(Sample { rgb, xyz });
+                }
+                last.rgb = [255; 3];
+                station.screen.show(last)?;
+                Ok((read, meter.read()?))
+            })();
+            let trouble = match block {
+                Ok((read, now)) if same_white(now, white) => {
+                    samples.extend(read);
+                    continue;
+                }
+                Ok(_) => Trouble::Moved,
+                Err(e) if e.is::<MeterError>() => {
+                    self.check_cancel()?;
+                    say!("[{}] meridian: {e:#}", now());
+                    Trouble::Lost
+                }
+                Err(e) => return Err(e),
+            };
+            // A changed brightness or a tint is named as what it is.
+            self.guard(station)?;
+            self.place_again(rig, station, meter, trouble, white)?;
         }
         Ok(samples)
     }
@@ -1466,6 +1481,23 @@ mod tests {
         let ti3 = fs::read_to_string(run.dirs.data.join(&key).join(format!("{taken:012}.ti3"))).unwrap();
         let data = ti3.split_once("BEGIN_DATA\n").unwrap().1.to_string();
         (data, run)
+    }
+
+    #[test]
+    fn a_meter_unplugged_while_measuring_is_asked_for_and_the_run_goes_on() {
+        let clean = readings("plugged", |_| {});
+        let (read, run) = readings("unplugged", |rig| rig.lose_meter_after(45));
+        assert_eq!(questions(&run), [("place", false), ("place", true)]);
+        assert!(run.events.iter().any(|e| matches!(
+            e,
+            Event::Step {
+                step: Step::Place {
+                    trouble: Some(Trouble::Lost)
+                },
+                ..
+            }
+        )));
+        assert_eq!(read, clean.0);
     }
 
     #[test]

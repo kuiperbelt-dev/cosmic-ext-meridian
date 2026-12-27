@@ -162,7 +162,10 @@ pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> 
     let missing = displays.iter().filter(|d| kept.is_none_or(|k| !k.contains_key(&d.key)));
     let missing: Vec<DisplayPlan> = missing.cloned().collect();
     let states = read(rig, &missing);
+    // A display with no settings to read is not changed from here, so there is nothing to say
+    // about it.
     let silent = missing.iter().filter(|d| !states.contains_key(&d.key));
+    let silent = silent.filter(|d| !matches!(rig.control(d), Ok(None)));
     let silent: Vec<String> = silent.map(DisplayPlan::sized_name).collect();
     if !states.is_empty()
         && let Err(e) = add(data, Setup::new(BEFORE, states))
@@ -331,7 +334,7 @@ mod tests {
         let mut rig = FakeRig::two_displays();
         let displays = rig.displays();
         let dirs = dirs("before-silent");
-        rig.remove_control(1);
+        rig.panel(1).with(|m| m.gone = true);
         let said = keep_before(&mut rig, &displays, &dirs.data).unwrap();
         assert!(
             said.contains(&displays[1].name) && !said.contains(&displays[0].name),
@@ -339,6 +342,9 @@ mod tests {
         );
         let all = load(&dirs.data).unwrap();
         assert_eq!(all[0].displays.keys().collect::<Vec<_>>(), [&displays[0].key]);
+        // One with no settings at all is left out without a word.
+        rig.remove_control(1);
+        assert_eq!(keep_before(&mut rig, &displays, &dirs.data), None);
         fs::write(file(&dirs.data), "[").unwrap();
         assert!(keep_before(&mut rig, &displays[..1], &dirs.data).is_some());
         assert_eq!(fs::read(file(&dirs.data)).unwrap(), b"[");
