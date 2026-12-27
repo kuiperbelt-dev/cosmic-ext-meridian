@@ -30,7 +30,10 @@ impl Results {
     /// The profile of one display of the result, where it is installed.
     pub fn profile(&self, at: usize) -> Option<&std::path::Path> {
         let installed = self.installed.get(at).copied().unwrap_or(false);
-        installed.then(|| self.shown.get(at)).flatten().map(|(_, r)| r.profile.as_path())
+        installed
+            .then(|| self.shown.get(at))
+            .flatten()
+            .map(|(_, r)| r.profile.as_path())
     }
 
     /// Looks again for the profiles.

@@ -134,7 +134,9 @@ fn removed_profiles(data: &Path) -> PathBuf {
 /// Where each removed profile was.
 fn removed_list(data: &Path) -> Vec<PathBuf> {
     let list = fs::read(removed_profiles(data).join("list.json"));
-    list.ok().and_then(|l| serde_json::from_slice(&l).ok()).unwrap_or_default()
+    list.ok()
+        .and_then(|l| serde_json::from_slice(&l).ok())
+        .unwrap_or_default()
 }
 
 fn moved(from: &Path, to: &Path) -> io::Result<()> {
@@ -327,7 +329,12 @@ mod tests {
 
     #[test]
     fn twice_what_counts_as_good_is_very_bad() {
-        for (average, worst, bad) in [(1.9, 4.9, false), (3.9, 9.9, false), (4.1, 5.0, true), (1.0, 10.1, true)] {
+        for (average, worst, bad) in [
+            (1.9, 4.9, false),
+            (3.9, 9.9, false),
+            (4.1, 5.0, true),
+            (1.0, 10.1, true),
+        ] {
             let record = Record {
                 accuracy: Accuracy { average, worst },
                 ..sample(0, Kind::Calibration)

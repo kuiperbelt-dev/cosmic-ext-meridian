@@ -133,7 +133,10 @@ pub fn brightness_told(r: &Record) -> String {
         () if r.white.y > r.target.luminance => "Brighter",
         () => "Dimmer",
     };
-    format!("{side} than aimed for: {:.0} cd/m², not {:.0}.", r.white.y, r.target.luminance)
+    format!(
+        "{side} than aimed for: {:.0} cd/m², not {:.0}.",
+        r.white.y, r.target.luminance
+    )
 }
 
 /// The state of a display, from its history (oldest first), its last match by eye and how it
@@ -438,17 +441,37 @@ pub(crate) mod tests {
         };
         let cases = [
             (good.clone(), true, "Calibrated for Accurate, 1 minute ago"),
-            (bright.clone(), false, "Profile made for Accurate, 1 minute ago. Brightness is still off"),
-            (green(good.clone(), 0.012), false, "Profile made for Accurate, 1 minute ago. White is still off"),
+            (
+                bright.clone(),
+                false,
+                "Profile made for Accurate, 1 minute ago. Brightness is still off",
+            ),
+            (
+                green(good.clone(), 0.012),
+                false,
+                "Profile made for Accurate, 1 minute ago. White is still off",
+            ),
             (
                 green(bright, 0.012),
                 false,
                 "Profile made for Accurate, 1 minute ago. White and brightness are still off",
             ),
             // A monitor's sRGB mode sets its own white, a little beside the target.
-            (green(srgb.clone(), 0.0087), true, "Calibrated for Accurate, 1 minute ago"),
-            (green(srgb.clone(), 0.012), false, "Profile made for Accurate, 1 minute ago. White is still off"),
-            (green(good.clone(), 0.0087), false, "Profile made for Accurate, 1 minute ago. White is still off"),
+            (
+                green(srgb.clone(), 0.0087),
+                true,
+                "Calibrated for Accurate, 1 minute ago",
+            ),
+            (
+                green(srgb.clone(), 0.012),
+                false,
+                "Profile made for Accurate, 1 minute ago. White is still off",
+            ),
+            (
+                green(good.clone(), 0.0087),
+                false,
+                "Profile made for Accurate, 1 minute ago. White is still off",
+            ),
         ];
         for (r, calibrated, text) in cases {
             let told = status(std::slice::from_ref(&r), None, Standing::default(), 60);
@@ -456,7 +479,10 @@ pub(crate) mod tests {
         }
         let why = |r: &Record| why_off(r).unwrap_or_default();
         let fixed = why(&green(good.clone(), 0.012));
-        assert!(fixed.contains("can't be adjusted") && fixed.contains("correct its white"), "{fixed}");
+        assert!(
+            fixed.contains("can't be adjusted") && fixed.contains("correct its white"),
+            "{fixed}"
+        );
         assert!(why(&green(srgb, 0.0087)).contains("sRGB mode"));
         let gains = Record {
             preset: Some(0x0C),
@@ -481,7 +507,10 @@ pub(crate) mod tests {
             ..fixed
         };
         assert_eq!(white_told(&unchanged), "White is still clearly green.");
-        assert_eq!(brightness_told(&unchanged), "Brighter than aimed for: 249 cd/m², not 120.");
+        assert_eq!(
+            brightness_told(&unchanged),
+            "Brighter than aimed for: 249 cd/m², not 120."
+        );
         let check = Record {
             white: D65.at_luminance(90.0),
             ..record(1, Kind::Check)
@@ -625,7 +654,10 @@ pub(crate) mod tests {
         };
         // An earlier calibration holds again once its settings do.
         let both = [vivid.clone(), accurate.clone()];
-        assert_eq!(tell(&both, state(0x0C, 48)), (true, "Calibrated for Accurate, 3 minutes ago".into()));
+        assert_eq!(
+            tell(&both, state(0x0C, 48)),
+            (true, "Calibrated for Accurate, 3 minutes ago".into())
+        );
         assert_eq!(
             tell(&both, state(SRGB_PRESET, 60)),
             (true, "Calibrated for Accurate, 1 minute ago".into())

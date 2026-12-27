@@ -898,9 +898,9 @@ impl App {
                     return Task::none();
                 };
                 // One display's result is measured again alone.
-                let only = results.only().and_then(|name| {
-                    self.displays.iter().position(|d| d.plan.name == name)
-                });
+                let only = results
+                    .only()
+                    .and_then(|name| self.displays.iter().position(|d| d.plan.name == name));
                 if let Some(job) = &self.job {
                     job.send(Command::Undo);
                     self.again = Some(only);
@@ -1243,7 +1243,6 @@ impl App {
         Task::none()
     }
 }
-
 
 /// The scrolling page.
 static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
@@ -1828,9 +1827,8 @@ impl App {
         });
         if self.profiles_left_behind() {
             let remove = widget::button::standard("Remove profile").on_press(Message::RemoveProfiles);
-            section = section.add(
-                ui::item::builder("Apps still using the Meridian profile will show wrong colors").control(remove),
-            );
+            section = section
+                .add(ui::item::builder("Apps still using the Meridian profile will show wrong colors").control(remove));
         }
         let help = widget::button::icon(widget::icon::from_name("dialog-information-symbolic")).on_press(Message::Help);
         section = section.add(desktop.control(help));
@@ -2005,10 +2003,7 @@ impl App {
         let white = WHITES.iter().position(|(_, w)| *w == target.white);
         let level = target.luminance.round() as i32;
         let mut section = ui::section()
-            .title(format!(
-                "Target for {}",
-                words::goal_name(self.settings.goal)
-            ))
+            .title(format!("Target for {}", words::goal_name(self.settings.goal)))
             .add(ui::item(
                 "White point",
                 widget::dropdown(NAMES.as_slice(), white, Message::White),
@@ -2265,7 +2260,9 @@ impl App {
                 "Use the monitor's buttons until the bar is in the middle, then continue."
             }));
             if !on.is_some_and(DisplayPlan::built_in) {
-                parts.push(widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into());
+                parts.push(
+                    widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into(),
+                );
             }
             let done = widget::button::suggested("Continue");
             let mut row: Vec<Element<'_, Message>> = Vec::new();
@@ -2458,7 +2455,10 @@ mod tests {
         app.meter = None;
         assert_eq!(app.blocked(), Some("Getting the meter ready…"));
         app.plugged_at = Instant::now() - METER_PATIENCE;
-        assert!(app.blocked().is_some_and(|why| why.starts_with("The meter does not answer")));
+        assert!(
+            app.blocked()
+                .is_some_and(|why| why.starts_with("The meter does not answer"))
+        );
     }
 
     #[test]
@@ -2498,8 +2498,14 @@ mod tests {
         app.working_on = app.plans();
         let place = |trouble| Step::Place { trouble };
         assert_eq!(app.alert(0, &place(None)), None);
-        assert!(app.alert(1, &place(None)).is_some_and(|t| t.starts_with("Move the meter to")));
-        assert!(app.alert(0, &place(Some(Trouble::Moved))).is_some_and(|t| t.starts_with("Put the meter back")));
+        assert!(
+            app.alert(1, &place(None))
+                .is_some_and(|t| t.starts_with("Move the meter to"))
+        );
+        assert!(
+            app.alert(0, &place(Some(Trouble::Moved)))
+                .is_some_and(|t| t.starts_with("Put the meter back"))
+        );
         assert_eq!(app.alert(1, &Step::Starting), None);
     }
 

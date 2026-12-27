@@ -82,7 +82,9 @@ pub struct DisplayPlan {
 impl DisplayPlan {
     /// A laptop's own screen, which has brightness keys and no color controls.
     pub fn built_in(&self) -> bool {
-        ["eDP", "LVDS", "DSI"].iter().any(|kind| self.connector.starts_with(kind))
+        ["eDP", "LVDS", "DSI"]
+            .iter()
+            .any(|kind| self.connector.starts_with(kind))
     }
 
     /// "40-inch DELL U4025QW".

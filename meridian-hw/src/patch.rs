@@ -26,8 +26,8 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
-    delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 use wayland_client::globals::{GlobalList, registry_queue_init};
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
@@ -462,7 +462,15 @@ impl Painter {
         let widest = w as f32 * 0.95 / (caption.chars().count().max(1) as f32 * 0.6);
         let size = (strip * 0.3).min(widest);
         let across = (0.0, w as f32);
-        self.text(canvas, (w, h), &caption, across, top + strip * 0.15, size, (scene.rgb, ink));
+        self.text(
+            canvas,
+            (w, h),
+            &caption,
+            across,
+            top + strip * 0.15,
+            size,
+            (scene.rgb, ink),
+        );
         if let Some(guide) = &scene.guide {
             self.guide(canvas, (w, h), guide, scene.rgb);
         }
@@ -490,7 +498,15 @@ impl Painter {
         };
         let size = high * 0.036;
         let across = (0.0, wide);
-        self.text(canvas, (w, h), &guide.instruction, across, high * 0.60, size, (ground, ink));
+        self.text(
+            canvas,
+            (w, h),
+            &guide.instruction,
+            across,
+            high * 0.60,
+            size,
+            (ground, ink),
+        );
         for (i, (name, done)) in guide.bars.iter().enumerate() {
             let top = high * (0.68 + 0.045 * i as f32);
             let label = (wide * 0.12, wide * 0.18);
@@ -499,7 +515,10 @@ impl Painter {
             fill(canvas, [left, middle, length, 2.0]);
             fill(canvas, [left, middle - high * 0.006, length * done, high * 0.012]);
             // Where the bar is to end.
-            fill(canvas, [left + length / 2.0 - 2.0, middle - high * 0.018, 4.0, high * 0.036]);
+            fill(
+                canvas,
+                [left + length / 2.0 - 2.0, middle - high * 0.018, 4.0, high * 0.036],
+            );
         }
         for (button, rect) in guide_buttons(wide, high, guide.colors) {
             fill(canvas, rect);
@@ -510,7 +529,15 @@ impl Painter {
             let [left, top, width, height] = rect;
             let size = height * 0.42;
             let at = (left, width);
-            self.text(canvas, (w, h), label, at, top + (height - size * 1.3) / 2.0, size, (ink, ground));
+            self.text(
+                canvas,
+                (w, h),
+                label,
+                at,
+                top + (height - size * 1.3) / 2.0,
+                size,
+                (ink, ground),
+            );
         }
     }
 

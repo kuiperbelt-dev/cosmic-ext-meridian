@@ -56,7 +56,13 @@ pub fn save(data: &Path, displays: Vec<Display>, built: &[PathBuf]) -> io::Resul
             fs::File::open(to.with_extension(extension))?.sync_all()?;
         }
     }
-    write(data, &Unfinished { displays, undone: false })
+    write(
+        data,
+        &Unfinished {
+            displays,
+            undone: false,
+        },
+    )
 }
 
 fn write(data: &Path, unfinished: &Unfinished) -> io::Result<()> {
