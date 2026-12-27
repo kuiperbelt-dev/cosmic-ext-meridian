@@ -251,7 +251,7 @@ Press **Expert details** at the bottom of the window.
 - White point and brightness belong to the chosen goal. **Use default** restores them.
 - Thorough takes about half an hour per display with a Spyder 5.
 - Set **Backlight** to what your monitor's specifications say. The wrong one skews the measured white.
-  Meridian starts a wide-gamut display on the meter's type for those, and any other on White LED.
+  Meridian starts on White LED, or on the PFS type for a wide-gamut display if your meter has one.
 
 Below are the measured white and its distance from the target, brightness, color error, the monitor's settings,
 and the last eight results. Color error is ΔE2000: about 1 is hard to see. Meridian calls a result accurate at

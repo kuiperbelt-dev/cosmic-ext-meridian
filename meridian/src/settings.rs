@@ -128,14 +128,14 @@ impl Settings {
 }
 
 /// The display type to measure with: the `known` one, picked or used before, if the meter has
-/// it. Else by the panel's color range: a wide one gets the meter's type for such backlights.
-/// The last resorts are white LED and the meter's first.
+/// it. Else a panel with a wide color range gets the meter's type for phosphor (PFS) LEDs, the
+/// usual backlight of those. A type for red, green and blue LEDs is not that one, so without
+/// it white LED is used, and at last the meter's first.
 pub fn display_type(types: &[DisplayType], known: Option<&str>, wide: bool) -> String {
     let has = |letter: &&str| types.is_empty() || types.iter().any(|t| t.letter == *letter);
-    let named = |words: &[&str]| types.iter().find(|t| words.iter().all(|w| t.name.contains(w)));
-    let by_range = named(&["PFS"])
-        .or_else(|| named(&["Wide Gamut", "LED"]))
-        .filter(|_| wide)
+    let by_range = types
+        .iter()
+        .find(|t| wide && t.name.contains("PFS"))
         .map(|t| t.letter.as_str());
     let letter = known
         .filter(has)
@@ -186,11 +186,13 @@ mod tests {
             kind("l", "Generic"),
             kind("e", "LCD, White LED Backlight"),
             kind("b", "LCD, Wide Gamut RGB LED Backlight"),
+            kind("p", "LCD PFS Phosphor WLED"),
         ];
-        assert_eq!(display_type(&types, None, true), "b");
+        assert_eq!(display_type(&types, None, true), "p");
+        assert_eq!(display_type(&types[..3], None, true), "e");
         assert_eq!(display_type(&types, None, false), "e");
         assert_eq!(display_type(&types, Some("l"), true), "l");
-        assert_eq!(display_type(&types, Some("zz"), true), "b");
+        assert_eq!(display_type(&types, Some("zz"), true), "p");
         assert_eq!(display_type(&types[..2], None, true), "e");
         assert_eq!(display_type(&types[..1], None, false), "l");
     }
