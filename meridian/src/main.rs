@@ -48,6 +48,8 @@ use settings::{PATCH_COUNTS, Settings, WHITES};
 
 const APP_NAME: &str = "Meridian";
 const WARM_UP: Duration = Duration::from_secs(15 * 60);
+/// How long a meter that is plugged in may take before that is said.
+const METER_PATIENCE: Duration = Duration::from_secs(20);
 /// How long a deleted setup can be put back.
 const UNDO_TIME: Duration = Duration::from_secs(15);
 /// A standard button that cannot be pressed yet, with its text grayed as well: libcosmic dims
@@ -226,6 +228,8 @@ struct App {
     looked: bool,
     meter: Option<MeterInfo>,
     meter_plugged: bool,
+    /// Since when the meter has been plugged in.
+    plugged_at: Instant,
     meter_error: Option<String>,
     left_changed: Vec<DisplayPlan>,
     recovering: bool,
@@ -490,6 +494,7 @@ impl App {
         let plugged = spotread::meter_plugged_in();
         if plugged != self.meter_plugged {
             self.meter_plugged = plugged;
+            self.plugged_at = Instant::now();
             self.meter = None;
             self.asked_for_meter = None;
         }
@@ -681,6 +686,9 @@ impl App {
                 self.asked_for_meter = Some((Instant::now(), false));
                 match found {
                     Ok(meter) => {
+                        if meter.is_none() {
+                            say!("[{}] meridian: spotread finds no meter", meridian_hw::session::now());
+                        }
                         self.meter = meter;
                         self.meter_error = None;
                     }
@@ -1122,6 +1130,7 @@ impl cosmic::Application for App {
             looked: false,
             meter: flags.demo.then(Self::simulated_meter),
             meter_plugged: flags.demo,
+            plugged_at: Instant::now(),
             meter_error: None,
             left_changed: Vec::new(),
             recovering: false,
@@ -1410,7 +1419,11 @@ impl App {
             return Some("Connect your colorimeter to begin.");
         }
         if self.meter.is_none() {
-            return Some("Getting the meter ready…");
+            return Some(if self.plugged_at.elapsed() < METER_PATIENCE {
+                "Getting the meter ready…"
+            } else {
+                "The meter does not answer. Unplug it and plug it in again, or restart the computer."
+            });
         }
         self.busy()
     }
@@ -2209,6 +2222,15 @@ mod tests {
         let (mut app, _temp) = waiting("again");
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1));
+    }
+
+    #[test]
+    fn a_meter_that_never_answers_is_said_to() {
+        let (mut app, _temp) = app("silent");
+        app.meter = None;
+        assert_eq!(app.blocked(), Some("Getting the meter ready…"));
+        app.plugged_at = Instant::now() - METER_PATIENCE;
+        assert!(app.blocked().is_some_and(|why| why.starts_with("The meter does not answer")));
     }
 
     #[test]

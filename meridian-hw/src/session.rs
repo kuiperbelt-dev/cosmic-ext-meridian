@@ -938,6 +938,7 @@ impl Session<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     /// Reads the patches, and white after every few of them. When white has changed, the
     /// display is uncovered and the meter asked for again, and only the patches since the
     /// last good white are read anew. The whites are not among the samples returned.
@@ -1009,6 +1010,7 @@ impl Session<'_> {
 
     /// Measures the display as it now is, builds its profile and checks the profile on
     /// colors it was not built from.
+    #[allow(clippy::too_many_arguments)]
     fn characterize(
         &mut self,
         index: usize,
