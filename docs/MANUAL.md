@@ -264,7 +264,7 @@ and the last eight results. Color error is ΔE2000: about 1 is hard to see. Meri
 | Meters on a serial port, such as Klein and JETI | Not supported |
 
 With several meters plugged in, ArgyllCMS's first one is used. Reports about untested meters are welcome on the
-[issues page](https://github.com/prestonbrown/cosmic-ext-meridian/issues).
+[issues page](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues).
 
 ## Keyboard reference
 
@@ -305,7 +305,7 @@ data, and keeps its files in a temporary folder.
 | `~/.local/state/meridian/restore/` | Monitor settings saved while they are being changed |
 | `~/.local/share/ArgyllCMS/` | Imported Spyder data |
 
-A Flatpak keeps the first three and the restore folder under `~/.var/app/io.github.prestonbrown.Meridian/`.
+A Flatpak keeps the first three and the restore folder under `~/.var/app/dev.kuiperbelt.Meridian/`.
 
 ## Troubleshooting
 
@@ -345,4 +345,4 @@ connected, then press **Put settings back**. With identical monitors, connect ea
 **No result is accurate.** Check the **Backlight** setting and that no tint or automatic picture mode is on.
 
 For anything else, run `meridian` in a terminal and include what it prints in a
-[report](https://github.com/prestonbrown/cosmic-ext-meridian/issues).
+[report](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues).

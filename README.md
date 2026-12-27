@@ -1,4 +1,4 @@
-<img src="packaging/io.github.prestonbrown.Meridian.svg" alt="" width="96" align="right">
+<img src="packaging/dev.kuiperbelt.Meridian.svg" alt="" width="96" align="right">
 
 # Meridian
 
@@ -33,7 +33,7 @@ apps that use profiles, such as GIMP, darktable and Krita.
 ## Install
 
 On Pop!_OS, Ubuntu 24.04 or newer, or Debian 13 (64-bit Intel or AMD), download the `.deb` from the
-[releases page](https://github.com/prestonbrown/cosmic-ext-meridian/releases):
+[releases page](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/releases):
 
 ```sh
 sudo apt install ./cosmic-ext-meridian_*_amd64.deb

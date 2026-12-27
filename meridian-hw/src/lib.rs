@@ -22,4 +22,4 @@ pub mod unfinished;
 pub mod window;
 
 /// What the app's windows are called to the desktop.
-pub const APP_ID: &str = "io.github.prestonbrown.Meridian";
+pub const APP_ID: &str = "dev.kuiperbelt.Meridian";
