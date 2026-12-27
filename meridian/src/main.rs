@@ -372,6 +372,7 @@ impl App {
         let is = words::Standing {
             state: self.states.get(&d.plan.key),
             setup: here.find(|s| s.in_use(&self.states)).map(|s| s.name.as_str()),
+            chosen: Some(self.settings.goal),
         };
         words::status(&d.history, d.by_eye.as_ref(), is, now())
     }
@@ -1656,7 +1657,7 @@ impl App {
                     .into()
             });
         let goals = widget::column::with_children(vec![
-            widget::text::heading("What are you going for?").into(),
+            widget::text::heading("Calibrate for").into(),
             widget::row::with_children(cards.collect::<Vec<_>>()).spacing(12).into(),
             centered_text(words::goal_detail(s.goal)),
         ])
@@ -1937,7 +1938,7 @@ impl App {
         let mut section = ui::section()
             .title(format!(
                 "Target for {}",
-                words::GOALS[Goal::ALL.iter().position(|g| *g == self.settings.goal).unwrap_or(0)]
+                words::goal_name(self.settings.goal)
             ))
             .add(ui::item(
                 "White point",

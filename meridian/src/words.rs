@@ -10,6 +10,10 @@ use meridian_hw::store::{self, ByEye, Kind, Record};
 
 pub const GOALS: [&str; 4] = ["Vivid", "Accurate", "Photo editing", "Print matching"];
 
+pub fn goal_name(goal: Goal) -> &'static str {
+    GOALS[Goal::ALL.iter().position(|g| *g == goal).unwrap_or(0)]
+}
+
 pub fn goal_detail(goal: Goal) -> &'static str {
     match goal {
         Goal::Vivid => "Bright, with every color the display can show",
@@ -64,6 +68,8 @@ pub struct Standing<'a> {
     pub state: Option<&'a PanelState>,
     /// The setup the displays are in.
     pub setup: Option<&'a str>,
+    /// The goal picked in the window.
+    pub chosen: Option<Goal>,
 }
 
 /// What a calibration left off target, or `None` when white and brightness are both set.
@@ -125,6 +131,19 @@ pub fn brightness_told(r: &Record) -> String {
 /// The state of a display, from its history (oldest first), its last match by eye and how it
 /// is set. True when it was measured and can be relied on.
 pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> (bool, String) {
+    let (good, mut told) = standing(history, eye, is, now);
+    // Picking another goal changes nothing until the next calibration.
+    let made = store::calibration_for(history, is.state).map(|c| c.goal);
+    if let (Some(made), Some(chosen)) = (made, is.chosen)
+        && made != chosen
+        && is.setup != Some(BEFORE)
+    {
+        told += &format!(". Calibrate to change to {}", goal_name(chosen));
+    }
+    (good, told)
+}
+
+fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> (bool, String) {
     let calibration = store::calibration_for(history, is.state);
     // After a later match by eye or in a setup, the monitor can be back as it was measured.
     let stands = calibration.is_some_and(|c| is.state.is_some_and(|s| c.stands(s)));
@@ -158,7 +177,8 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
     }
     let off = left_off(calibration);
     let done = if off.is_none() { "Calibrated" } else { "Profile made" };
-    let calibrated = format!("{done} {}", age(now.saturating_sub(calibration.taken_at)));
+    let when = age(now.saturating_sub(calibration.taken_at));
+    let calibrated = format!("{done} for {}, {when}", goal_name(calibration.goal));
     if let Some(state) = is.state.filter(|_| !stands) {
         if !calibration.in_mode(state) {
             return (
@@ -356,7 +376,7 @@ pub(crate) mod tests {
         first.matched_with = vec!["U3415W".into()];
         assert_eq!(
             status(std::slice::from_ref(&first), None, Standing::default(), 3 * day),
-            (true, "Calibrated 3 days ago, matched with U3415W".into())
+            (true, "Calibrated for Accurate, 3 days ago, matched with U3415W".into())
         );
         let good = record(2 * day, Kind::Check);
         assert!(status(&[first.clone(), good.clone()], None, Standing::default(), 3 * day).0);
@@ -387,7 +407,7 @@ pub(crate) mod tests {
             Standing::default(),
             3 * day,
         );
-        assert_eq!(text, "Calibrated 2 days ago");
+        assert_eq!(text, "Calibrated for Accurate, 2 days ago");
         let (ok, text) = status(&[], Some(&eye(0)), Standing::default(), day);
         assert!(!ok && text.contains("by eye"), "{text}");
     }
@@ -409,18 +429,18 @@ pub(crate) mod tests {
             ..good.clone()
         };
         let cases = [
-            (good.clone(), true, "Calibrated 1 minute ago"),
-            (bright.clone(), false, "Profile made 1 minute ago. Brightness is still off"),
-            (green(good.clone(), 0.012), false, "Profile made 1 minute ago. White is still off"),
+            (good.clone(), true, "Calibrated for Accurate, 1 minute ago"),
+            (bright.clone(), false, "Profile made for Accurate, 1 minute ago. Brightness is still off"),
+            (green(good.clone(), 0.012), false, "Profile made for Accurate, 1 minute ago. White is still off"),
             (
                 green(bright, 0.012),
                 false,
-                "Profile made 1 minute ago. White and brightness are still off",
+                "Profile made for Accurate, 1 minute ago. White and brightness are still off",
             ),
             // A monitor's sRGB mode sets its own white, a little beside the target.
-            (green(srgb.clone(), 0.0087), true, "Calibrated 1 minute ago"),
-            (green(srgb.clone(), 0.012), false, "Profile made 1 minute ago. White is still off"),
-            (green(good.clone(), 0.0087), false, "Profile made 1 minute ago. White is still off"),
+            (green(srgb.clone(), 0.0087), true, "Calibrated for Accurate, 1 minute ago"),
+            (green(srgb.clone(), 0.012), false, "Profile made for Accurate, 1 minute ago. White is still off"),
+            (green(good.clone(), 0.0087), false, "Profile made for Accurate, 1 minute ago. White is still off"),
         ];
         for (r, calibrated, text) in cases {
             let told = status(std::slice::from_ref(&r), None, Standing::default(), 60);
@@ -460,6 +480,24 @@ pub(crate) mod tests {
         };
         assert!(!agrees(&check, D65.at_luminance(120.0)));
         assert!(agrees(&check, D65.at_luminance(92.0)));
+    }
+
+    #[test]
+    fn the_row_names_the_goal_that_was_calibrated_and_the_one_picked_since() {
+        let history = [record(0, Kind::Calibration)];
+        for (chosen, text) in [
+            (Goal::Accurate, "Calibrated for Accurate, 1 minute ago"),
+            (
+                Goal::Vivid,
+                "Calibrated for Accurate, 1 minute ago. Calibrate to change to Vivid",
+            ),
+        ] {
+            let is = Standing {
+                chosen: Some(chosen),
+                ..Standing::default()
+            };
+            assert_eq!(status(&history, None, is, 60), (true, text.to_string()));
+        }
     }
 
     #[test]
@@ -507,7 +545,7 @@ pub(crate) mod tests {
         for (record, eye, state, good, word) in cases {
             let is = Standing {
                 state: Some(&state),
-                setup: None,
+                ..Standing::default()
             };
             let (ok, text) = status(std::slice::from_ref(record), eye, is, 60);
             assert!(ok == good && text.contains(word), "{state:?}: {text}");
@@ -515,7 +553,7 @@ pub(crate) mod tests {
         for (state, word) in [(brighter, "by eye"), (same, "yet")] {
             let is = Standing {
                 state: Some(&state),
-                setup: None,
+                ..Standing::default()
             };
             let (ok, text) = status(&[], Some(&by_eye), is, 60);
             assert!(!ok && text.contains(word), "{text}");
@@ -525,6 +563,7 @@ pub(crate) mod tests {
             let is = Standing {
                 state: Some(&state),
                 setup: Some("Day"),
+                ..Standing::default()
             };
             let (ok, text) = status(std::slice::from_ref(&calibration), None, is, 60);
             assert_eq!((ok, text.contains("Day")), (good, good), "{text}");
@@ -534,6 +573,7 @@ pub(crate) mod tests {
             let is = Standing {
                 state: Some(&state),
                 setup: Some("Before calibration"),
+                ..Standing::default()
             };
             let told = status(std::slice::from_ref(&calibration), None, is, 60);
             assert_eq!(told, (false, "Not calibrated, back to how it was before".into()));
@@ -564,15 +604,16 @@ pub(crate) mod tests {
             let is = Standing {
                 state: Some(&state),
                 setup: Some("Day"),
+                ..Standing::default()
             };
             status(history, None, is, 200)
         };
         // An earlier calibration holds again once its settings do.
         let both = [vivid.clone(), accurate.clone()];
-        assert_eq!(tell(&both, state(0x0C, 48)), (true, "Calibrated 3 minutes ago".into()));
+        assert_eq!(tell(&both, state(0x0C, 48)), (true, "Calibrated for Accurate, 3 minutes ago".into()));
         assert_eq!(
             tell(&both, state(SRGB_PRESET, 60)),
-            (true, "Calibrated 1 minute ago".into())
+            (true, "Calibrated for Accurate, 1 minute ago".into())
         );
         // A setup does not hide that the display drifted.
         let check = drifted(made(150, Kind::Check, 0x0C, 48));

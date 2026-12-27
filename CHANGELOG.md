@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- Each display names the goal it was calibrated for, and what calibrating would change it to.
 - After Keep, a message offers to show the profile. A result has Show in Files, Copy path and Remove profile.
 - After going back to how the displays were, every display says so, and the Meridian profiles can be removed.
 - A result starts with each display's white before and after and what that means; the color diagram is below.
