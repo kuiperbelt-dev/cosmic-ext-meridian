@@ -2150,7 +2150,7 @@ impl App {
         if d.history.len() > 1 {
             let lines = d.history.iter().rev().take(8).map(|r| -> Element<'_, Message> {
                 let kind = if r.kind == Kind::Check { "Check" } else { "Calibration" };
-                let when = words::age(now().saturating_sub(r.taken_at));
+                let when = words::age(r.taken_at, now());
                 widget::row::with_children(vec![
                     widget::text::caption(format!("{kind}, {when}"))
                         .width(Length::Fill)

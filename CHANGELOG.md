@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- After 60 days without a calibration or check, a display is marked to be checked again. Older results show their date.
 - How long a run takes is said before it starts, and a notification tells you when to move the meter and when it is done.
 - The warm-up is asked about before every calibration and check, also when the app has been open a while.
 - Without a meter the window says what one is, links to the ones that work, and grays out the goals.

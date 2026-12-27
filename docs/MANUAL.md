@@ -208,6 +208,8 @@ minute, without changing the monitor. It needs the meter.
 The line then says either that the display is still accurate or that it drifted. Drifted means the white moved,
 brightness changed by more than 10%, or colors are visibly off. Calibrate it again.
 
+After 60 days without a calibration, a check or a match by eye, the line says **Check it again**.
+
 ## Setups
 
 A setup is how all displays are set, under a name: for example one for day and one for night.
