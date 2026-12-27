@@ -19,7 +19,7 @@ cosmic-client-toolkit = { git = "https://github.com/pop-os/cosmic-protocols" }
 drm = "0.11"
 jiff = "1.1"
 cosmic-text = "0.14"
-rustix = { version = "1", features = ["event", "termios"] }
+rustix = { version = "1", features = ["event", "termios", "time"] }
 smithay-client-toolkit = { version = "0.20.0", default-features = false, features = ["xkbcommon"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32.9", features = ["client", "staging", "unstable"] }

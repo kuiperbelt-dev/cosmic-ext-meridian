@@ -34,6 +34,7 @@ use cosmic::{ApplicationExt as _, Element, theme};
 use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
 use meridian_core::goal::{Gamut, Goal};
+use meridian_hw::awake;
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
 use meridian_hw::session::{Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
@@ -278,7 +279,8 @@ struct App {
     switching: bool,
     /// When the meter was last asked for, and whether the answer is still to come.
     asked_for_meter: Option<(Instant, bool)>,
-    started: Instant,
+    /// Since when the displays have been on, as far as is known.
+    warm_since: Instant,
     expert: bool,
     help: bool,
     page: Page,
@@ -573,8 +575,22 @@ impl App {
         ask_for_meter()
     }
 
+    fn start_when_warm(&mut self, plan: Plan) {
+        if !self.demo
+            && let Some(awake) = awake::awake_for()
+            && let Some(since) = Instant::now().checked_sub(awake)
+        {
+            self.warm_since = since;
+        }
+        if self.warm_up_left().is_zero() {
+            self.start(plan);
+        } else {
+            self.page = Page::WarmUp(plan);
+        }
+    }
+
     fn warm_up_left(&self) -> Duration {
-        WARM_UP.saturating_sub(self.started.elapsed())
+        WARM_UP.saturating_sub(self.warm_since.elapsed())
     }
 
     fn start(&mut self, plan: Plan) {
@@ -821,16 +837,12 @@ impl App {
             }
             Message::Calibrate(only) => {
                 if let Some(plan) = self.plan(Kind::Calibration, only) {
-                    if self.warm_up_left().is_zero() {
-                        self.start(plan);
-                    } else {
-                        self.page = Page::WarmUp(plan);
-                    }
+                    self.start_when_warm(plan);
                 }
             }
             Message::Check(index) => {
                 if let Some(plan) = self.plan(Kind::Check, Some(index)) {
-                    self.start(plan);
+                    self.start_when_warm(plan);
                 }
             }
             Message::Results(index) => {
@@ -1283,7 +1295,7 @@ impl cosmic::Application for App {
             setup_name: String::new(),
             switching: false,
             asked_for_meter: None,
-            started: Instant::now(),
+            warm_since: Instant::now(),
             expert: false,
             help: false,
             page: Page::Home,

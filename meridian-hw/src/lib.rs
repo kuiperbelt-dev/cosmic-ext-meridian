@@ -5,6 +5,7 @@
 
 #[macro_use]
 mod say;
+pub mod awake;
 pub mod argyll;
 pub mod eye;
 pub mod fake;
