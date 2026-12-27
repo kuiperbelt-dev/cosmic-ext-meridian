@@ -49,7 +49,6 @@
         "env": { "CARGO_HOME": "/run/build/meridian/cargo", "CARGO_NET_OFFLINE": "true" }
       },
       "build-commands": [
-        "printf '\\n[source.libcosmic-default]\\ngit = \"https://github.com/pop-os/libcosmic\"\\nreplace-with = \"vendored-sources\"\\n' >> cargo/config",
         "cargo build --locked --release -p meridian",
         "install -Dm755 target/release/meridian /app/bin/meridian",
         "install -Dm644 LICENSE THIRD-PARTY-LICENSES.md -t /app/share/licenses/io.github.prestonbrown.Meridian",
