@@ -14,6 +14,8 @@ use crate::{Message, words};
 pub struct Results {
     title: &'static str,
     shown: Vec<(String, Record)>,
+    /// Each shown display's key, which tells identical monitors apart.
+    keys: Vec<String>,
     /// What every display shown can do, in one diagram.
     ranges: Option<Handle>,
     /// They were just made, and the user is to keep or undo them.
@@ -41,15 +43,18 @@ impl Results {
         self.installed = self.shown.iter().map(|(_, r)| r.profile.exists()).collect();
     }
 
-    /// The display's name, when the result is about one only.
+    /// The display's key, when the result is about one only.
     pub fn only(&self) -> Option<&str> {
-        match self.shown.as_slice() {
-            [(name, _)] => Some(name),
+        match self.keys.as_slice() {
+            [key] => Some(key),
             _ => None,
         }
     }
 
-    pub fn new(title: &'static str, shown: Vec<(String, Record)>, undecided: bool) -> Self {
+    /// `shown` holds each display's key, name and measurements.
+    pub fn new(title: &'static str, shown: Vec<(String, String, Record)>, undecided: bool) -> Self {
+        let keys = shown.iter().map(|(key, ..)| key.clone()).collect();
+        let shown: Vec<(String, Record)> = shown.into_iter().map(|(_, name, r)| (name, r)).collect();
         let triangles: Vec<_> = shown
             .iter()
             .enumerate()
@@ -65,6 +70,7 @@ impl Results {
                 .collect(),
             installed: shown.iter().map(|(_, r)| r.profile.exists()).collect(),
             shown,
+            keys,
             undecided,
             note: None,
         }

@@ -500,7 +500,11 @@ impl App {
         if !waiting.displays.iter().all(|d| connected(&d.key)) {
             return;
         }
-        let shown = waiting.displays.into_iter().map(|d| (d.name, d.record)).collect();
+        let shown = waiting
+            .displays
+            .into_iter()
+            .map(|d| (d.key, d.name, d.record))
+            .collect();
         let mut results = Results::new("Calibration finished", shown, true);
         results.note = Some("Your settings are as before. Keep applies this result.");
         self.page = Page::Results(results);
@@ -733,8 +737,12 @@ impl App {
                     add_notice(&mut self.notice, &text);
                 }
                 Event::Review(records) => {
-                    let name = |i: usize| self.working_on.get(i).map_or(String::new(), |d| d.name.clone());
-                    let shown: Vec<_> = records.into_iter().map(|(i, r)| (name(i), r)).collect();
+                    let of = |(i, r): (usize, Record)| {
+                        let d = self.working_on.get(i);
+                        let key = d.map_or(String::new(), |d| d.key.clone());
+                        (key, d.map_or(String::new(), |d| d.name.clone()), r)
+                    };
+                    let shown: Vec<_> = records.into_iter().map(of).collect();
                     let title = match self.checking {
                         true => "Check finished",
                         false => "Calibration finished",
@@ -881,7 +889,7 @@ impl App {
                 if let Some(d) = self.displays.get(index)
                     && let Some(last) = d.history.last()
                 {
-                    let shown = vec![(d.plan.name.clone(), last.clone())];
+                    let shown = vec![(d.plan.key.clone(), d.plan.name.clone(), last.clone())];
                     self.notice = None;
                     self.page = Page::Results(Results::new("Last results", shown, false));
                 }
@@ -898,7 +906,7 @@ impl App {
                 // One display's result is measured again alone.
                 let only = results
                     .only()
-                    .and_then(|name| self.displays.iter().position(|d| d.plan.name == name));
+                    .and_then(|key| self.displays.iter().position(|d| d.plan.key == key));
                 if let Some(job) = &self.job {
                     job.send(Command::Undo);
                     self.again = Some(only);
@@ -914,7 +922,7 @@ impl App {
                 // Matched displays are calibrated together.
                 let only = results
                     .only()
-                    .and_then(|name| self.displays.iter().position(|d| d.plan.name == name))
+                    .and_then(|key| self.displays.iter().position(|d| d.plan.key == key))
                     .filter(|_| !self.settings.matching || self.displays.len() == 1);
                 return self.handle(Message::Calibrate(only));
             }
@@ -2496,6 +2504,25 @@ mod tests {
         let _ = app.update(Message::RemoveProfiles);
         assert!(!wide.exists());
         assert!(laptop.exists());
+    }
+
+    #[test]
+    fn the_second_of_two_identical_monitors_is_the_one_measured_again() {
+        let (mut app, _temp) = app("twins");
+        let mut found = job::find_displays(true);
+        for d in &mut found {
+            d.name = "Twin".into();
+        }
+        let second = found[1].key.clone();
+        let _ = app.update(Message::Displays(found));
+        let shown = vec![(
+            second.clone(),
+            "Twin".into(),
+            words::tests::record(1, Kind::Calibration),
+        )];
+        app.page = Page::Results(Results::new("Calibration finished", shown, true));
+        let _ = app.update(Message::MeasureAgain);
+        assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1 && plan.displays[0].key == second));
     }
 
     #[test]
