@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A laptop screen is only asked for its brightness, and a monitor adjusted by hand shows large words, bars and a Continue button on the colored screen.
 - A Spyder without its data file asks for it first, and a result measured without it says so.
 - A meter that moves during measuring is noticed: Meridian asks for it back and repeats only those colors.
 - A very bad result offers Measure again first.

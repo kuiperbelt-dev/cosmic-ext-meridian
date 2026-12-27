@@ -115,10 +115,12 @@ screen does not take the keyboard, so you can keep working on another one. Click
 
 ### Adjusting a monitor by hand
 
-If Meridian cannot control a monitor, it shows bars for red, green, blue and brightness, with one instruction
-such as "Lower red a little". Write down the monitor's own values first: Cancel, Undo and setups may not be
-able to change them back. Then use the monitor's buttons until every bar is centered, and press **Continue**, or
-Enter on the colored screen.
+If Meridian cannot control a monitor, the colored screen shows bars for red, green, blue and brightness, with
+one instruction such as "Lower red a little". Write down the monitor's own values first: Cancel, Undo and setups
+may not be able to change them back. Then use the monitor's buttons until every bar is centered, and click
+**Continue** (or press Enter). If the monitor has no color controls, click **No color controls**.
+
+A laptop's own screen is only asked for its brightness: use the brightness keys until the bar is in the middle.
 
 ## Reading the result
 

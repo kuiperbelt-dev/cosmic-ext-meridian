@@ -1,7 +1,7 @@
 //! A calibration or check from start to finish, over whatever [`Rig`] it is given. The
 //! window drives this with [`Command`]s and draws its [`Event`]s.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use meridian_core::goal::{Gamut, Goal, Target};
 use meridian_core::matching::{DisplayCapability, shared_target};
 
 use crate::argyll::{self, ProfileKind};
-use crate::patch::{Desk, Scene};
+use crate::patch::{Desk, Guide, Scene};
 use crate::progress::{Later, Pace, Progress, Work};
 use crate::setup;
 use crate::spotread::Ask;
@@ -40,6 +40,11 @@ pub trait Screen {
     fn show(&mut self, scene: Scene) -> Result<()>;
     /// Whether the user confirmed on the screen itself since this was last asked.
     fn confirmed(&mut self) -> bool;
+    /// Whether the user said on the screen that the monitor has no color controls, since
+    /// this was last asked.
+    fn brightness_only(&mut self) -> bool {
+        false
+    }
 }
 
 /// One display, covered by its patch screen while this exists.
@@ -75,6 +80,11 @@ pub struct DisplayPlan {
 }
 
 impl DisplayPlan {
+    /// A laptop's own screen, which has brightness keys and no color controls.
+    pub fn built_in(&self) -> bool {
+        ["eDP", "LVDS", "DSI"].iter().any(|kind| self.connector.starts_with(kind))
+    }
+
     /// "40-inch DELL U4025QW".
     pub fn sized_name(&self) -> String {
         match self.desk {
@@ -185,8 +195,12 @@ pub enum Step {
     },
     Starting,
     Adjust,
-    /// The user turns the monitor's own controls; `Continue` ends it.
-    Guide(Balance),
+    /// The user turns the monitor's own controls; `Continue` ends it. Without `colors`
+    /// only the brightness can be changed.
+    Guide {
+        balance: Balance,
+        colors: bool,
+    },
     Measure {
         done: usize,
         total: usize,
@@ -218,6 +232,8 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Continue,
+    /// The monitor being adjusted by hand has no color controls.
+    BrightnessOnly,
     Keep,
     Undo,
 }
@@ -264,6 +280,8 @@ struct Session<'a> {
     ramps: Vec<Box<dyn Ramps>>,
     /// Each display's brightness as Meridian last set or read it, by plan index.
     brightness: BTreeMap<usize, u16>,
+    /// The monitors the user said have no color controls, by plan index.
+    no_colors: BTreeSet<usize>,
 }
 
 /// Seconds each stage takes with a Spyder 5. `Pace` corrects the readings as it learns.
@@ -309,6 +327,7 @@ pub fn run(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Ending> {
         pace: Pace::default(),
         ramps,
         brightness: BTreeMap::new(),
+        no_colors: BTreeSet::new(),
     };
     let result = session
         .displays(rig, &work, &mut snapshots)
@@ -436,13 +455,13 @@ pub fn now() -> u64 {
 
 impl Balance {
     /// What to turn on the monitor, for the control that is furthest off.
-    pub fn advice(&self) -> String {
+    pub fn advice(&self, colors: bool) -> String {
         if self.luminance < 0.95 {
             return "Raise the brightness".into();
         }
         let top = self.rgb.iter().copied().fold(f64::MIN, f64::max);
         let low = self.rgb.iter().copied().fold(f64::MAX, f64::min);
-        if top - low > 0.03 {
+        if colors && top - low > 0.03 {
             let at = self.rgb.iter().position(|c| *c == top).unwrap_or(0);
             return format!("Lower {} a little", ["red", "green", "blue"][at]);
         }
@@ -546,7 +565,7 @@ fn work(plan: &Plan, step: &Step, queued: usize) -> (Work, Later) {
         Step::Place { .. } | Step::Zero { .. } => (Work::Waiting, usual::START + adjust + profile, patches + checks),
         Step::Starting => (Work::Fixed(usual::START), adjust + profile, patches + checks),
         Step::Adjust => (Work::Fixed(adjust), profile, patches + checks),
-        Step::Guide(_) => (Work::Waiting, profile, patches + checks),
+        Step::Guide { .. } => (Work::Waiting, profile, patches + checks),
         Step::Measure { done, total, .. } => (
             Work::Readings(usual::PATCH),
             profile,
@@ -881,25 +900,38 @@ impl Session<'_> {
         // Presses left over from the display before this one.
         while self.ch.commands.try_recv().is_ok() {}
         station.screen.confirmed();
+        station.screen.brightness_only();
+        let display = &self.plan.displays[self.current];
+        let built_in = display.built_in();
         loop {
+            let colors = !built_in && !self.no_colors.contains(&self.current);
             let xyz = meter.read()?;
             let balance = balance(xyz, target);
-            let [r, g, b] = balance.rgb.map(|c| c * 100.0);
+            self.step(Step::Guide { balance, colors })?;
+            let advice = balance.advice(colors);
+            let instruction = if advice == "On target" {
+                "On target. Press Continue".into()
+            } else if colors {
+                advice
+            } else if built_in {
+                "Use the brightness keys until the bar is in the middle".into()
+            } else {
+                "Use the monitor's buttons until the bar is in the middle".into()
+            };
             // The patch may cover the window, so it says everything the window does.
-            let title = format!(
-                "{} (red {r:.0}%, green {g:.0}%, blue {b:.0}%, brightness {:.0}%)",
-                balance.advice(),
-                balance.luminance * 100.0
-            );
-            self.step(Step::Guide(balance))?;
-            let scene = self.scene([255; 3], &title, "Enter when every value is near 100%. Esc stops");
+            let mut scene = self.scene([255; 3], "", "Enter continues. Esc stops");
+            scene.guide = Some(Guide::new(instruction, balance.rgb, balance.luminance, colors));
             station.screen.show(scene)?;
             if station.screen.confirmed() {
                 return Ok((xyz, xyz.y));
             }
+            if station.screen.brightness_only() {
+                self.no_colors.insert(self.current);
+            }
             match self.ch.commands.try_recv() {
                 // What it was set to is the only maximum known.
                 Ok(Command::Continue) => return Ok((xyz, xyz.y)),
+                Ok(Command::BrightnessOnly) => drop(self.no_colors.insert(self.current)),
                 Ok(_) | Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => bail!("the window closed"),
             }
@@ -1145,7 +1177,7 @@ impl Session<'_> {
                     unfinished::set_undone(data, true)?;
                     return Ok(Ending::Undone);
                 }
-                Ok(Command::Continue) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Command::Continue | Command::BrightnessOnly) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => bail!("the window closed"),
             }
             // After the answer, so that Keep counts even if the window closes right away.
@@ -1250,7 +1282,8 @@ mod tests {
                         let _ = answers.send(Command::Continue);
                     }
                     Event::Step {
-                        step: Step::Guide(_), ..
+                        step: Step::Guide { .. },
+                        ..
                     } => {
                         guides += 1;
                         if guides == after {
@@ -1934,11 +1967,62 @@ mod tests {
         drop(ch);
         let guides = user.join().unwrap().into_iter().filter_map(|e| match e {
             Event::Step {
-                step: Step::Guide(b), ..
-            } => Some(b),
+                step: Step::Guide { balance, .. },
+                ..
+            } => Some(balance),
             _ => None,
         });
         (result, guides.collect())
+    }
+
+    #[test]
+    fn only_brightness_is_asked_of_a_built_in_screen_or_one_said_to_have_no_color_controls() {
+        for (connector, say_so, expected) in [("eDP-1", false, false), ("DP-1", false, true), ("DP-1", true, false)] {
+            let mut rig = FakeRig::two_displays();
+            rig.remove_control(0);
+            let mut p = plan(&rig, Goal::Vivid, dirs(&format!("builtin-{connector}-{say_so}")));
+            p.displays.truncate(1);
+            p.displays[0].connector = connector.into();
+            let (events, inbox) = channel();
+            let (answers, commands) = channel();
+            let ch = Channels {
+                events,
+                commands,
+                cancel: Arc::default(),
+            };
+            let user = std::thread::spawn(move || {
+                let mut shown = Vec::new();
+                for event in inbox {
+                    match event {
+                        Event::Step {
+                            step: Step::Place { .. },
+                            ..
+                        } => drop(answers.send(Command::Continue)),
+                        Event::Step {
+                            step: Step::Guide { colors, .. },
+                            ..
+                        } => {
+                            shown.push(colors);
+                            if shown.len() == 2 && say_so {
+                                let _ = answers.send(Command::BrightnessOnly);
+                            }
+                            if shown.len() == 6 {
+                                let _ = answers.send(Command::Continue);
+                            }
+                        }
+                        Event::Review(_) => drop(answers.send(Command::Undo)),
+                        _ => {}
+                    }
+                }
+                shown
+            });
+            rig.reading_time = Duration::from_millis(20);
+            run(&p, &mut rig, &ch).unwrap();
+            drop(ch);
+            let shown = user.join().unwrap();
+            assert_eq!(shown.last(), Some(&expected), "{connector} {say_so}: {shown:?}");
+            let _ = fs::remove_dir_all(p.dirs.data.parent().unwrap());
+        }
     }
 
     #[test]
@@ -2152,11 +2236,17 @@ mod tests {
 
     #[test]
     fn advice_names_one_control_at_a_time() {
-        let b = |rgb, luminance| Balance { rgb, luminance }.advice();
+        let b = |rgb, luminance| Balance { rgb, luminance }.advice(true);
         assert_eq!(b([1.0, 1.12, 0.98], 1.3), "Lower green a little");
         assert_eq!(b([1.0, 1.01, 1.0], 1.3), "Lower the brightness");
         assert_eq!(b([1.0, 1.2, 1.0], 0.8), "Raise the brightness");
         assert_eq!(b([1.0, 1.01, 0.99], 1.01), "On target");
+        // With no color controls only the brightness is asked for.
+        let dim = Balance {
+            rgb: [1.0, 1.2, 0.7],
+            luminance: 1.3,
+        };
+        assert_eq!(dim.advice(false), "Lower the brightness");
     }
 
     #[test]

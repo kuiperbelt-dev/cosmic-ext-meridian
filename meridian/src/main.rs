@@ -597,7 +597,7 @@ impl App {
                     step,
                     progress,
                 } if !job.canceled() => {
-                    self.by_hand |= matches!(step, Step::Guide(_));
+                    self.by_hand |= matches!(step, Step::Guide { .. });
                     self.page = Page::Running {
                         display,
                         step,
@@ -794,7 +794,7 @@ impl App {
                             self.page = Page::Home;
                             return self.tell(Toast::Undone);
                         }
-                        Command::Continue => {}
+                        Command::Continue | Command::BrightnessOnly => {}
                     }
                 }
                 if let Some(job) = &self.job {
@@ -803,6 +803,7 @@ impl App {
                 match command {
                     Command::Keep => self.page = Page::Ending("Installing the profile"),
                     Command::Undo => self.page = Page::Ending("Putting your settings back"),
+                    Command::BrightnessOnly => {}
                     // The question about the meter is answered, so its button goes.
                     Command::Continue => {
                         if let Page::Running { step, .. } = &mut self.page
@@ -2008,20 +2009,31 @@ impl App {
         let title = match step {
             Step::Place { .. } | Step::Zero { .. } | Step::Starting => "Getting the meter ready",
             Step::Adjust => "Adjusting brightness and color",
-            Step::Guide(_) => "Adjust the monitor's own controls",
+            Step::Guide { colors: true, .. } => "Adjust the monitor's own controls",
+            Step::Guide { colors: false, .. } => "Adjust the brightness",
             Step::Measure { .. } => "Measuring colors",
             Step::Profile => "Building the color profile",
             Step::Verify { .. } => "Checking the result",
         };
         parts.push(widget::text::title3(title).into());
-        if let Step::Guide(balance) = step {
-            parts.push(widget::text::title4(balance.advice()).into());
-            parts.push(guide_bars(balance));
-            parts.push(centered_text(
-                "Use the buttons on the monitor. Center every bar, then continue.",
-            ));
+        if let Step::Guide { balance, colors } = step {
+            parts.push(widget::text::title4(balance.advice(*colors)).into());
+            parts.push(guide_bars(balance, *colors));
+            parts.push(centered_text(if *colors {
+                "Use the buttons on the monitor. Center every bar, then continue."
+            } else if on.is_some_and(DisplayPlan::built_in) {
+                "Use the brightness keys until the bar is in the middle, then continue."
+            } else {
+                "Use the monitor's buttons until the bar is in the middle, then continue."
+            }));
             let done = widget::button::suggested("Continue");
-            parts.push(done.on_press(Message::Command(Command::Continue)).into());
+            let mut row: Vec<Element<'_, Message>> = Vec::new();
+            if *colors {
+                let none = widget::button::standard("No color controls");
+                row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
+            }
+            row.push(done.on_press(Message::Command(Command::Continue)).into());
+            parts.push(widget::row::with_children(row).spacing(8).into());
         } else {
             let now = Instant::now();
             parts.push(bar(progress.map_or(0.0, |p| p.fraction(now))));
@@ -2046,13 +2058,15 @@ fn run_page(mut parts: Vec<Element<'_, Message>>) -> Element<'_, Message> {
 }
 
 /// One bar per control, full at twice the target, so on target is the middle.
-fn guide_bars<'a>(b: &Balance) -> Element<'a, Message> {
-    let rows: [Element<'a, Message>; 4] = [
+fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
+    let rows: Vec<Element<'a, Message>> = [
         ("Red", b.rgb[0], 4.0),
         ("Green", b.rgb[1], 4.0),
         ("Blue", b.rgb[2], 4.0),
         ("Brightness", b.luminance, 1.0),
     ]
+    .into_iter()
+    .skip(if colors { 0 } else { 3 })
     .map(|(name, value, zoom)| {
         widget::row::with_children(vec![
             widget::text::body(name).width(96).into(),
@@ -2061,8 +2075,9 @@ fn guide_bars<'a>(b: &Balance) -> Element<'a, Message> {
         .spacing(12)
         .align_y(Alignment::Center)
         .into()
-    });
-    widget::column::with_children(Vec::from(rows)).spacing(10).into()
+    })
+    .collect();
+    widget::column::with_children(rows).spacing(10).into()
 }
 
 #[cfg(test)]

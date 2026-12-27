@@ -80,4 +80,8 @@ impl Screen for PatchScreen {
     fn confirmed(&mut self) -> bool {
         self.enter_pressed()
     }
+
+    fn brightness_only(&mut self) -> bool {
+        self.brightness_only_pressed()
+    }
 }

@@ -323,6 +323,10 @@ impl Screen for FakeScreen {
     fn confirmed(&mut self) -> bool {
         self.real.as_ref().is_some_and(PatchScreen::enter_pressed) || self.faults.confirm.get()
     }
+
+    fn brightness_only(&mut self) -> bool {
+        self.real.as_ref().is_some_and(PatchScreen::brightness_only_pressed)
+    }
 }
 
 struct FakeMeter {

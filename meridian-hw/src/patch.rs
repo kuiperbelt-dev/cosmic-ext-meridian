@@ -15,6 +15,7 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
+use smithay_client_toolkit::seat::pointer::{BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
@@ -25,12 +26,16 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_registry, delegate_seat,
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
     delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 use wayland_client::globals::{GlobalList, registry_queue_init};
-use wayland_client::protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface};
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use wayland_client::{Connection, QueueHandle, delegate_noop};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
@@ -53,6 +58,63 @@ pub struct Scene {
     pub detail: String,
     /// Drawn as a bar and the time left, which keep moving while the scene is shown.
     pub progress: Option<Progress>,
+    /// For a monitor adjusted by hand: large words, bars and buttons.
+    pub guide: Option<Guide>,
+}
+
+/// What the user is to turn, drawn large in the lower part, below where the meter hangs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guide {
+    pub instruction: String,
+    /// How far each bar is filled; the middle is on target.
+    pub bars: Vec<(&'static str, f32)>,
+    /// The monitor's color controls are asked for too.
+    pub colors: bool,
+}
+
+impl Guide {
+    /// `rgb` and `luminance` are what is shown over what is aimed for.
+    pub fn new(instruction: String, rgb: [f64; 3], luminance: f64, colors: bool) -> Self {
+        // A color is off by little, so its bar moves four times as far.
+        let fill = |value: f64, zoom: f64| (0.5 + (value - 1.0) * zoom / 2.0).clamp(0.0, 1.0) as f32;
+        let mut bars = Vec::new();
+        if colors {
+            bars.extend(["Red", "Green", "Blue"].into_iter().zip(rgb.map(|c| fill(c, 4.0))));
+        }
+        bars.push(("Brightness", fill(luminance, 1.0)));
+        Self {
+            instruction,
+            bars,
+            colors,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Continue,
+    BrightnessOnly,
+}
+
+/// Left, top, width and height.
+type Rect = [f32; 4];
+
+fn inside([left, top, width, height]: Rect, (x, y): (f32, f32)) -> bool {
+    x >= left && x < left + width && y >= top && y < top + height
+}
+
+/// The guide's buttons on a screen this large.
+fn guide_buttons(w: f32, h: f32, colors: bool) -> Vec<(Button, Rect)> {
+    let (top, height, width) = (h * 0.87, h * 0.055, (w * 0.18).max(h * 0.3));
+    let at = |left: f32| [left, top, width, height];
+    if colors {
+        vec![
+            (Button::BrightnessOnly, at(w * 0.5 - width - h * 0.01)),
+            (Button::Continue, at(w * 0.5 + h * 0.01)),
+        ]
+    } else {
+        vec![(Button::Continue, at((w - width) / 2.0))]
+    }
 }
 
 enum Request {
@@ -64,6 +126,7 @@ pub struct PatchScreen {
     requests: Sender<Request>,
     failure: Arc<Mutex<Option<String>>>,
     enter: Arc<AtomicBool>,
+    brightness_only: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -74,9 +137,11 @@ impl PatchScreen {
         let (requests, inbox) = channel();
         let failure = Arc::new(Mutex::new(None));
         let enter = Arc::new(AtomicBool::new(false));
+        let brightness_only = Arc::new(AtomicBool::new(false));
         let keys = Keys {
             escape: cancel,
             enter: enter.clone(),
+            brightness_only: brightness_only.clone(),
         };
         let (name, report) = (connector.to_string(), failure.clone());
         let thread = thread::spawn(move || {
@@ -93,6 +158,7 @@ impl PatchScreen {
             requests,
             failure,
             enter,
+            brightness_only,
             thread: Some(thread),
         })
     }
@@ -100,6 +166,11 @@ impl PatchScreen {
     /// Whether Enter was pressed since this was last asked.
     pub fn enter_pressed(&self) -> bool {
         self.enter.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether "No color controls" was clicked since this was last asked.
+    pub fn brightness_only_pressed(&self) -> bool {
+        self.brightness_only.swap(false, Ordering::Relaxed)
     }
 
     /// Returns once the compositor has drawn the scene.
@@ -125,10 +196,11 @@ impl Drop for PatchScreen {
     }
 }
 
-/// Flags set by key presses on the patch.
+/// Flags set by key presses and clicks on the patch.
 struct Keys {
     escape: Arc<AtomicBool>,
     enter: Arc<AtomicBool>,
+    brightness_only: Arc<AtomicBool>,
 }
 
 /// The surface the patch is drawn on, kept alive while it is shown.
@@ -156,6 +228,10 @@ struct App {
     /// Key presses come here.
     focused: bool,
     keys: Keys,
+    pointer: Option<wl_pointer::WlPointer>,
+    /// Where the buttons drawn now are, in the surface's own units.
+    buttons: Vec<(Button, Rect)>,
+    cursors: Option<WpCursorShapeManagerV1>,
     /// Logical size, once the compositor has given one.
     size: Option<(u32, u32)>,
     /// The output's logical size, for a window the compositor gives no size.
@@ -175,6 +251,9 @@ impl App {
             keyboard: None,
             focused: false,
             keys,
+            pointer: None,
+            buttons: Vec::new(),
+            cursors: globals.bind(qh, 1..=1, ()).ok(),
             size: None,
             fallback_size: None,
             closed: false,
@@ -275,6 +354,8 @@ fn run(connector: &str, inbox: Receiver<Request>, keys: Keys) -> Result<()> {
                 captioned.detail = format!("Click here to use the keyboard: {}", scene.detail);
             }
             painter.paint(canvas, w as usize, h as usize, &captioned);
+            let colors = captioned.guide.as_ref().map(|g| g.colors);
+            app.buttons = colors.map_or_else(Vec::new, |c| guide_buttons(lw as f32, lh as f32, c));
             let surface = cover.surface();
             viewport.set_destination(lw as i32, lh as i32);
             buffer.attach_to(surface)?;
@@ -380,7 +461,11 @@ impl Painter {
         // Letters are about half as wide as they are tall, so this keeps it on one line.
         let widest = w as f32 * 0.95 / (caption.chars().count().max(1) as f32 * 0.6);
         let size = (strip * 0.3).min(widest);
-        self.text(canvas, (w, h), &caption, top + strip * 0.15, size, (scene.rgb, ink));
+        let across = (0.0, w as f32);
+        self.text(canvas, (w, h), &caption, across, top + strip * 0.15, size, (scene.rgb, ink));
+        if let Some(guide) = &scene.guide {
+            self.guide(canvas, (w, h), guide, scene.rgb);
+        }
         if let Some(done) = scene.progress.map(|p| p.fraction(now)) {
             let (left, wide) = (w * 3 / 8, w / 4);
             let filled = left + (wide as f32 * done.clamp(0.0, 1.0)) as usize;
@@ -394,17 +479,54 @@ impl Painter {
         }
     }
 
+    fn guide(&mut self, canvas: &mut [u8], (w, h): (usize, usize), guide: &Guide, ground: [u8; 3]) {
+        // Dark enough to read from a chair, unlike the captions beside a patch being measured.
+        let ink = ground.map(|c| c / 5);
+        let (wide, high) = (w as f32, h as f32);
+        let fill = |canvas: &mut [u8], [left, top, width, height]: Rect| {
+            for y in top as usize..((top + height) as usize).min(h) {
+                (left as usize..((left + width) as usize).min(w)).for_each(|x| set(canvas, w, x, y, ink));
+            }
+        };
+        let size = high * 0.036;
+        let across = (0.0, wide);
+        self.text(canvas, (w, h), &guide.instruction, across, high * 0.60, size, (ground, ink));
+        for (i, (name, done)) in guide.bars.iter().enumerate() {
+            let top = high * (0.68 + 0.045 * i as f32);
+            let label = (wide * 0.12, wide * 0.18);
+            self.text(canvas, (w, h), name, label, top, high * 0.024, (ground, ink));
+            let (left, length, middle) = (wide * 0.32, wide * 0.46, top + high * 0.016);
+            fill(canvas, [left, middle, length, 2.0]);
+            fill(canvas, [left, middle - high * 0.006, length * done, high * 0.012]);
+            // Where the bar is to end.
+            fill(canvas, [left + length / 2.0 - 2.0, middle - high * 0.018, 4.0, high * 0.036]);
+        }
+        for (button, rect) in guide_buttons(wide, high, guide.colors) {
+            fill(canvas, rect);
+            let label = match button {
+                Button::Continue => "Continue",
+                Button::BrightnessOnly => "No color controls",
+            };
+            let [left, top, width, height] = rect;
+            let size = height * 0.42;
+            let at = (left, width);
+            self.text(canvas, (w, h), label, at, top + (height - size * 1.3) / 2.0, size, (ink, ground));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
         canvas: &mut [u8],
         (w, h): (usize, usize),
         text: &str,
+        (from, width): (f32, f32),
         top: f32,
         size: f32,
         (ground, ink): ([u8; 3], [u8; 3]),
     ) {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.3));
-        buffer.set_size(&mut self.fonts, Some(w as f32), None);
+        buffer.set_size(&mut self.fonts, Some(width), None);
         let attrs = Attrs::new().family(Family::SansSerif);
         buffer.set_text(&mut self.fonts, text, &attrs, Shaping::Advanced);
         for line in &mut buffer.lines {
@@ -417,7 +539,7 @@ impl Painter {
             let mix = |i: usize| (f32::from(ground[i]) * (1.0 - cover) + f32::from(ink[i]) * cover) as u8;
             for dy in 0..gh as i32 {
                 for dx in 0..gw as i32 {
-                    let (px, py) = (x + dx, top as i32 + y + dy);
+                    let (px, py) = (from as i32 + x + dx, top as i32 + y + dy);
                     if px >= 0 && (px as usize) < w && py >= 0 && (py as usize) < h && cover > 0.0 {
                         set(canvas, w, px as usize, py as usize, [mix(0), mix(1), mix(2)]);
                     }
@@ -509,6 +631,9 @@ impl SeatHandler for App {
         if what == Capability::Keyboard && self.keyboard.is_none() {
             self.keyboard = self.seats.get_keyboard(qh, &seat, None).ok();
         }
+        if what == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seats.get_pointer(qh, &seat).ok();
+        }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, what: Capability) {
         if what == Capability::Keyboard
@@ -516,8 +641,45 @@ impl SeatHandler for App {
         {
             k.release();
         }
+        if what == Capability::Pointer
+            && let Some(p) = self.pointer.take()
+        {
+            p.release();
+        }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        pointer: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            match event.kind {
+                PointerEventKind::Enter { serial } => {
+                    if let Some(cursors) = &self.cursors {
+                        let shape = cursors.get_pointer(pointer, qh, ());
+                        shape.set_shape(serial, Shape::Default);
+                        shape.destroy();
+                    }
+                }
+                PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                    let at = (event.position.0 as f32, event.position.1 as f32);
+                    let hit = self.buttons.iter().find(|(_, rect)| inside(*rect, at));
+                    match hit.map(|(button, _)| *button) {
+                        Some(Button::Continue) => self.keys.enter.store(true, Ordering::Relaxed),
+                        Some(Button::BrightnessOnly) => self.keys.brightness_only.store(true, Ordering::Relaxed),
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl KeyboardHandler for App {
@@ -584,6 +746,9 @@ delegate_output!(App);
 delegate_shm!(App);
 delegate_seat!(App);
 delegate_keyboard!(App);
+delegate_pointer!(App);
+delegate_noop!(App: WpCursorShapeManagerV1);
+delegate_noop!(App: WpCursorShapeDeviceV1);
 delegate_layer!(App);
 delegate_xdg_shell!(App);
 delegate_xdg_window!(App);
@@ -617,6 +782,7 @@ fn ask_desk() -> Result<Vec<(String, Desk)>> {
         Keys {
             escape: Arc::default(),
             enter: Arc::default(),
+            brightness_only: Arc::default(),
         },
     )?;
     queue.roundtrip(&mut app)?;
@@ -648,6 +814,35 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_is_drawn_below_the_meter_and_its_buttons_are_where_clicks_count() {
+        let (w, h) = (1280, 720);
+        for colors in [true, false] {
+            let mut canvas = vec![0u8; w * h * 4];
+            let guide = Guide::new("Lower red a little".into(), [1.1, 1.0, 1.0], 1.5, colors);
+            assert_eq!(guide.bars.len(), if colors { 4 } else { 1 });
+            let scene = Scene {
+                rgb: [255; 3],
+                guide: Some(guide),
+                ..Scene::default()
+            };
+            Painter::new().paint(&mut canvas, w, h, &scene);
+            // The meter hangs near the middle, and nothing is drawn there.
+            for y in h / 4..h / 2 + 50 {
+                assert_eq!(at(&canvas, w, w / 2, y), [255; 3]);
+            }
+            let buttons = guide_buttons(w as f32, h as f32, colors);
+            assert_eq!(buttons.len(), if colors { 2 } else { 1 });
+            for (_, [left, top, width, height]) in &buttons {
+                assert!(*left >= 0.0 && left + width <= w as f32 && top + height <= h as f32);
+                assert_eq!(at(&canvas, w, *left as usize + 2, *top as usize + 2), [51; 3]);
+            }
+            let (_, [left, top, ..]) = buttons[buttons.len() - 1];
+            assert!(inside(buttons[buttons.len() - 1].1, (left + 1.0, top + 1.0)));
+            assert!(!inside(buttons[buttons.len() - 1].1, (left - 1.0, top + 1.0)));
+        }
+    }
+
+    #[test]
     fn color_fills_all_but_a_readable_caption_strip() {
         let (w, h) = (640, 360);
         for rgb in [[10, 200, 30], [0, 0, 0], [255, 255, 255], [0, 0, 255]] {
@@ -657,6 +852,7 @@ mod tests {
                 title: "Measuring".into(),
                 detail: "Esc stops".into(),
                 progress: Some(Pace::default().next(Instant::now(), Work::Fixed(60.0), Later::default())),
+                guide: None,
             };
             Painter::new().paint(&mut canvas, w, h, &scene);
             let strip = (h as f32 * (1.0 - CAPTION)) as usize;
