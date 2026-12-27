@@ -246,11 +246,12 @@ Press **Expert details** at the bottom of the window.
 | White point | D50, D55, D65, D75 | The goal's |
 | Brightness | 40 to 500 cd/m², in steps of 5 | The goal's |
 | Measurement | Fast (90 color patches) or Thorough (400) | Fast |
-| Backlight, per display | The types your meter knows | White LED |
+| Backlight, per display | The types your meter knows | From the display's color range |
 
 - White point and brightness belong to the chosen goal. **Use default** restores them.
 - Thorough takes about half an hour per display with a Spyder 5.
 - Set **Backlight** to what your monitor's specifications say. The wrong one skews the measured white.
+  Meridian starts a wide-gamut display on the meter's type for those, and any other on White LED.
 
 Below are the measured white and its distance from the target, brightness, color error, the monitor's settings,
 and the last eight results. Color error is ΔE2000: about 1 is hard to see. Meridian calls a result accurate at

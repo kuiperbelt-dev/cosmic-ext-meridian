@@ -134,6 +134,7 @@ mod tests {
             twins: twins.iter().map(|t| (*t).to_string()).collect(),
             desk: None,
             meter_type: "e".into(),
+            wide_gamut: false,
         }
     }
 

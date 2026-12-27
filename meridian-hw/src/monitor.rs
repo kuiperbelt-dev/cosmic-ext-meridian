@@ -8,7 +8,7 @@ use std::time::Duration;
 use ddc::{Ddc, Edid};
 use ddc_i2c::I2cDeviceDdc;
 use meridian_core::ddc::{DdcError, MonitorControl, Vcp};
-use meridian_core::edid::DisplayId;
+use meridian_core::edid::{DisplayId, wide_gamut};
 
 const ATTEMPTS: usize = 4;
 /// Dell monitors take over a second to apply a preset and answer truthfully again.
@@ -24,6 +24,8 @@ pub struct Display {
     pub twins: Vec<String>,
     /// The output's name in the compositor, such as `DP-2`.
     pub connector: String,
+    /// The panel shows colors well past sRGB.
+    pub wide_gamut: bool,
     pub control: Option<I2cMonitor>,
 }
 
@@ -155,6 +157,7 @@ pub fn displays() -> Vec<Display> {
                 key,
                 twins,
                 connector: output.connector,
+                wide_gamut: wide_gamut(&output.edid),
                 control: at.map(|i| monitors.swap_remove(i).2),
             }
         })

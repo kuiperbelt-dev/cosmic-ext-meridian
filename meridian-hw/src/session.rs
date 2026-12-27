@@ -77,6 +77,8 @@ pub struct DisplayPlan {
     pub desk: Option<Desk>,
     /// spotread's display type letter.
     pub meter_type: String,
+    /// The panel shows colors well past sRGB.
+    pub wide_gamut: bool,
 }
 
 impl DisplayPlan {

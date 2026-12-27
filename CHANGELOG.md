@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A wide-gamut display starts with the meter's Backlight type for it, not White LED.
 - When a monitor's sRGB mode keeps two whites apart, the result says so and offers Vivid for next time.
 - While displays are to match, one that needs it can be calibrated alone, to what the other one reached.
 - After 60 days without a calibration or check, a display is marked to be checked again. Older results show their date.

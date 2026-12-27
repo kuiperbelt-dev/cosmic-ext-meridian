@@ -342,6 +342,7 @@ impl App {
             display_types: vec![
                 kind("l", "Generic Non-Refresh Display"),
                 kind("e", "LCD, White LED Backlight"),
+                kind("b", "LCD, Wide Gamut RGB LED Backlight"),
             ],
         }
     }
@@ -418,7 +419,11 @@ impl App {
             .enumerate()
             .filter(|(i, _)| only.is_none_or(|o| o == *i))
             .map(|(_, d)| DisplayPlan {
-                meter_type: self.meter_type(&d.plan.key),
+                meter_type: match kind {
+                    // A check measures as the calibration did.
+                    Kind::Check => self.meter_type_for(d, self.calibrated_as(d)),
+                    Kind::Calibration => self.meter_type_for(d, None),
+                },
                 ..d.plan.clone()
             })
             .collect();
@@ -469,14 +474,17 @@ impl App {
         })
     }
 
-    /// The chosen display type, or the meter's first when it does not know that one.
-    fn meter_type(&self, display: &str) -> String {
-        let chosen = self.settings.meter_type(display);
+    /// The display type to measure `d` with: the picked one, else `used`, else what suits it.
+    fn meter_type_for(&self, d: &Found, used: Option<&str>) -> String {
         let types = self.meter.as_ref().map_or(&[][..], |m| &m.display_types);
-        match types.first() {
-            Some(first) if !types.iter().any(|t| t.letter == chosen) => first.letter.clone(),
-            _ => chosen.to_string(),
-        }
+        let known = self.settings.meter_type(&d.plan.key).or(used);
+        settings::display_type(types, known, d.plan.wide_gamut)
+    }
+
+    /// The display type of the calibration a display now has.
+    fn calibrated_as<'a>(&self, d: &'a Found) -> Option<&'a str> {
+        let last = store::calibration_for(&d.history, self.states.get(&d.plan.key));
+        last.map(|r| r.meter_type.as_str())
     }
 
     fn drop_toast(&mut self) {
@@ -2149,7 +2157,7 @@ impl App {
         let mut section = ui::section().title(d.plan.name.as_str());
         if let Some(m) = &self.meter {
             let names: Vec<String> = m.display_types.iter().map(|t| t.name.clone()).collect();
-            let letter = self.meter_type(&d.plan.key);
+            let letter = self.meter_type_for(d, None);
             let selected = m.display_types.iter().position(|t| t.letter == letter);
             section = section.add(ui::item(
                 "Backlight",
@@ -2567,6 +2575,18 @@ mod tests {
         app.settings.goal = Goal::Accurate;
         app.settings.matching = false;
         assert_eq!(app.plan(Kind::Calibration, Some(1)).unwrap().matched_to, None);
+    }
+
+    #[test]
+    fn a_check_measures_with_the_display_type_of_the_calibration() {
+        let (mut app, _temp) = app("type");
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        app.states.clear();
+        app.meter = Some(App::simulated_meter());
+        app.displays[0].history = vec![words::tests::record(now(), Kind::Calibration)];
+        let used = |kind| app.plan(kind, Some(0)).unwrap().displays[0].meter_type.clone();
+        assert_eq!(used(Kind::Check), "e");
+        assert_eq!(used(Kind::Calibration), "b");
     }
 
     #[test]
