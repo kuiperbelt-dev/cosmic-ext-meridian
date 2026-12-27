@@ -345,7 +345,7 @@ impl App {
             display_types: vec![
                 kind("l", "Generic Non-Refresh Display"),
                 kind("e", "LCD, White LED Backlight"),
-                kind("b", "LCD, Wide Gamut RGB LED Backlight"),
+                kind("b", "LCD, PFS Phosphor LED Backlight"),
             ],
         }
     }
