@@ -1,113 +1,104 @@
-<img src="packaging/io.github.prestonbrown.Meridian.svg" alt="" width="96" align="right">
+<img src="https://kuiperbelt.dev/img/app-meridian.svg" alt="" width="96" align="right">
 
 # Meridian
 
-Meridian calibrates displays on the COSMIC™ desktop with a USB colorimeter: it sets each monitor's brightness
-and white, builds an ICC color profile and checks the result. It can also match several displays to each other,
-with the meter or by eye.
+Get your monitor to show the right colors, and get two monitors to match as well as they possibly can. Best with a USB colorimeter, but you can match two monitors by eye as well.
+
+[Manual](docs/MANUAL.md) · [kuiperbelt.dev/meridian](https://kuiperbelt.dev/meridian/) · [What's new](CHANGELOG.md)
 
 ![The main window with two simulated displays](docs/screenshots/home.png)
 
-The [manual](docs/MANUAL.md) explains each task and what the settings mean. This is an early version that has
-been used with one meter, a Spyder 5, and two Dell monitors.
+A colorimeter is a small sensor you lay against the screen. Meridian sets the monitor's brightness and white with it, makes a color profile, and shows you how close it got. Later it can check whether the colors have drifted.
 
-## What it does
-
-- Calibrates for one of four goals: Vivid, Accurate, Photo editing or Print matching.
-- Adjusts the monitor over DDC/CI, or tells you what to change in the monitor's menu.
-- Matches the brightness and white of several displays.
-- Checks later whether a calibrated display has drifted.
-- Saves monitor settings under a name, to switch all displays together.
-
-Brightness and white are set in the monitor, so they apply to everything. The color profile applies only in
-apps that use profiles, such as GIMP, darktable and Krita.
-
-## What you need
-
-- COSMIC on Wayland.
-- [ArgyllCMS](https://www.argyllcms.com/), which the package installs.
-- A colorimeter that ArgyllCMS supports over USB, to calibrate. See [Meters](docs/MANUAL.md#meters).
-- Without one, you can match two or more displays by eye. There is no by-eye calibration of a single display.
-- A monitor that accepts DDC/CI, to have Meridian adjust it. Matching by eye needs it on every display you move.
+This is an early version. So far it has been used with one meter, a Spyder 5, and two Dell monitors.
 
 ## Install
 
-On Pop!_OS, Ubuntu 24.04 or newer, or Debian 13 (64-bit Intel or AMD), download the `.deb` from the
-[releases page](https://github.com/prestonbrown/cosmic-ext-meridian/releases):
+Add my package source once, and you get updates with the rest of your system:
+
+```sh
+curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+sudo apt install ./kuiperbelt-archive.deb
+sudo apt update
+sudo apt install cosmic-ext-meridian
+```
+
+After that all my apps are in COSMIC Store too.
+
+If you'd rather not add it, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/releases), open a terminal in the folder it's in, and run:
 
 ```sh
 sudo apt install ./cosmic-ext-meridian_*_amd64.deb
 ```
 
-The release also has `SHA256SUMS`. There is no ready-made Flatpak.
+It's for Pop!_OS, Ubuntu 24.04 or newer, and Debian 13, on 64-bit Intel and AMD processors. Meridian needs COSMIC. If it can't adjust your monitors right after installing, restart the computer once.
 
-## Start
+You also need:
 
-1. Turn off Night Light and other color tints.
-2. Open Meridian, pick a goal and press **Calibrate**.
-3. Put the meter on the screen when asked.
-4. Look at the result, then **Keep** or **Undo** it.
+- a colorimeter that [ArgyllCMS](https://www.argyllcms.com/) can use over USB, to calibrate. The manual has [a list](docs/MANUAL.md#meters).
+- a monitor with DDC/CI switched on in its own menu, so Meridian can adjust it. Without that, it tells you which buttons to press.
 
-Before it first changes a display, Meridian saves how it was in a setup named **Before calibration**, so you can
-[go back](docs/MANUAL.md#going-back) after keeping a result.
+## First steps
 
-To look around without a meter, close Meridian and run `meridian --demo`. It uses two simulated displays and a
-simulated meter, and keeps its files in a temporary folder.
+1. Turn off Night Light, and let the displays be on for 15 minutes.
+2. Open Meridian, pick a goal and press **Calibrate**. If you're not sure, pick Accurate.
+3. Put the meter on the screen when it asks. With a Spyder 5 it takes about 10 minutes per display.
+4. Look at the result, then press **Keep** or **Undo**.
 
-## Keys
+How your displays were set before is saved as **Before calibration**, so you can [go back](docs/MANUAL.md#going-back) later too.
 
-| Key | Does |
-|---|---|
-| Esc | Stops a run or match and puts the settings back; on a new result, the same as Undo |
-| Tab, Shift+Tab | Moves to the next or previous button or field |
-| Space or Enter | Presses the button that has the keyboard |
-| Enter | Confirms on the patch screen when you adjust a monitor by hand; saves a setup's name |
+Without a meter, press **Match by eye…**. That needs two displays.
 
-## Where data is stored
-
-| Where | What |
-|---|---|
-| `~/.config/meridian/settings.json` | Your goal and other choices |
-| `~/.local/share/meridian/` | Results, measurements and setups |
-| `~/.local/share/icc/` | The color profiles |
-| `~/.local/state/meridian/restore/` | Monitor settings saved while they are being changed |
-
-The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` variables move them.
-
-## What it connects to
-
-Nothing on the network. It talks to the compositor, to monitors over DDC/CI, to the meter through ArgyllCMS
-programs, and to the session D-Bus. Links in the About panel open in your browser.
+To look around first, run `meridian --demo`. It pretends you have two displays and a meter.
 
 ## Known limits
 
-- COSMIC does not apply display profiles to the desktop or to apps that ignore profiles.
-- Meridian does not set gamma, and does not register profiles with colord.
-- No printer, scanner or HDR calibration.
-- Two identical monitors that the graphics driver cannot tell apart are adjusted by hand.
-- A Flatpak cannot cover the displays for matching by eye.
+- Brightness and white are set in the monitor, so they apply to everything. The color profile only works in apps that use one, such as GIMP, darktable and Krita. COSMIC itself doesn't use profiles.
+- Meridian doesn't set gamma. You choose that in the monitor's menu.
+- A single display can't be calibrated by eye.
+- No printers, scanners or HDR.
+- There's no ready-made Flatpak.
+- English only.
 
-## Building
+## Privacy and files
 
-You need Rust (the version in `rust-toolchain.toml`).
+Meridian doesn't collect anything and makes no network connections.
+
+| Where | What |
+|---|---|
+| `~/.config/meridian/settings.json` | Settings |
+| `~/.local/share/meridian/` | Results, measurements and saved setups |
+| `~/.local/share/icc/` | The color profiles |
+| `~/.local/state/meridian/restore/` | Monitor settings, saved while they are being changed |
+
+## Build it yourself
+
+You need a current stable [Rust](https://rustup.rs) and these packages:
 
 ```sh
-sudo apt install argyll libwayland-dev libxkbcommon-dev pkg-config
+sudo apt install build-essential argyll pkg-config libxkbcommon-dev libwayland-dev
+git clone https://github.com/kuiperbelt-dev/cosmic-ext-meridian
+cd cosmic-ext-meridian
 cargo build --release
-./target/release/meridian
+target/release/meridian
 ```
 
-`packaging/package.sh` builds the `.deb` into `dist/`. A build from source cannot reach monitors until the
-`i2c-dev` module is loaded and `packaging/60-meridian-i2c.rules` is in `/etc/udev/rules.d/`.
+A build of your own can't reach the monitors until you copy `packaging/60-meridian-i2c.rules` to `/etc/udev/rules.d/` and load the `i2c-dev` module. The package does both.
 
-The Flatpak manifest is in `packaging/flatpak` and includes the ArgyllCMS tools. A Flatpak cannot set up
-hardware access itself: on the host, install the `ddcutil` and `argyll` packages, or copy the rule above, load
-`i2c-dev` and install ArgyllCMS's `55-Argyll.rules`.
+`packaging/package.sh` makes the `.deb` in `dist/`. There is a Flatpak manifest in `packaging/flatpak`; the ArgyllCMS tools are included, but the rule above and ArgyllCMS's own `55-Argyll.rules` have to be installed on the computer itself.
+
+## Feedback and contributing
+
+My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues). Tell me if you like something, too.
+
+If you have a meter other than a Spyder 5, I'd like to hear whether it works.
+
+If you like to tinker, it's all here. Take Meridian apart, build your own version, send me a pull request. [docs/design.md](docs/design.md) explains how it works inside.
 
 ## License
 
-GPL-3.0-or-later. The ArgyllCMS tools are separate programs under their own license, the AGPL 3.
-`THIRD-PARTY-LICENSES.md` lists the Rust crates.
+[GPL-3.0-or-later](LICENSE). [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it. The ArgyllCMS tools are separate programs under the AGPL 3.
 
-COSMIC is a trademark of System76, Inc. Meridian is an independent project and is not affiliated with or
-endorsed by System76.
+COSMIC is a trademark of System76, Inc. Meridian is an independent project and is not affiliated with or endorsed by System76.
+
+This project was written with substantial help from AI coding tools, and reviewed and tested by a human.
