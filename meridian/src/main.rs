@@ -26,6 +26,7 @@ use cosmic::app::{Core, Task};
 use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
 use cosmic::dialog::file_chooser;
 use cosmic::iced::event::{self, PlatformSpecific, wayland};
+use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription};
 use cosmic::widget::ContextDrawer;
@@ -33,7 +34,7 @@ use cosmic::widget::{self, settings as ui};
 use cosmic::{ApplicationExt as _, Element, theme};
 use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
-use meridian_core::goal::{Gamut, Goal};
+use meridian_core::goal::{Gamut, Goal, Target};
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
 use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
@@ -140,6 +141,8 @@ enum Message {
     Thorough(usize),
     MeterType(usize, usize),
     Calibrate(Option<usize>),
+    /// Enter was pressed and nothing on the page took it.
+    Enter,
     Check(usize),
     Results(usize),
     WarmedUp,
@@ -342,6 +345,7 @@ impl App {
             display_types: vec![
                 kind("l", "Generic Non-Refresh Display"),
                 kind("e", "LCD, White LED Backlight"),
+                kind("b", "LCD, Wide Gamut RGB LED Backlight"),
             ],
         }
     }
@@ -418,14 +422,30 @@ impl App {
             .enumerate()
             .filter(|(i, _)| only.is_none_or(|o| o == *i))
             .map(|(_, d)| DisplayPlan {
-                meter_type: self.meter_type(&d.plan.key),
+                meter_type: match kind {
+                    // A check measures as the calibration did.
+                    Kind::Check => self.meter_type_for(d, self.calibrated_as(d)),
+                    Kind::Calibration => self.meter_type_for(d, None),
+                },
                 ..d.plan.clone()
             })
             .collect();
+        let reference = only
+            .filter(|_| kind == Kind::Calibration)
+            .and_then(|i| self.reference(i));
+        let target = match &reference {
+            Some((_, to)) => Target {
+                white: to.white_point(),
+                luminance: to.white.y,
+                ..to.target
+            },
+            None => self.settings.target(),
+        };
         Some(Plan {
             kind,
             goal: self.settings.goal,
-            target: self.settings.target(),
+            target,
+            matched_to: reference.map(|(name, _)| name),
             matching: self.settings.matching && displays.len() > 1,
             as_seen: self.settings.as_seen,
             displays,
@@ -436,14 +456,38 @@ impl App {
         })
     }
 
-    /// The chosen display type, or the meter's first when it does not know that one.
-    fn meter_type(&self, display: &str) -> String {
-        let chosen = self.settings.meter_type(display);
-        let types = self.meter.as_ref().map_or(&[][..], |m| &m.display_types);
-        match types.first() {
-            Some(first) if !types.iter().any(|t| t.letter == chosen) => first.letter.clone(),
-            _ => chosen.to_string(),
+    /// The calibrated display that one in need of it can be brought to, while they are to
+    /// match: it has the chosen goal and is set as it was measured. A match by eye that is
+    /// being followed takes calibrating all of them.
+    fn reference(&self, index: usize) -> Option<(String, Record)> {
+        if !self.settings.matching || (self.settings.as_seen && self.seen_alike) {
+            return None;
         }
+        let needs = self.displays.get(index)?;
+        if self.status(needs).0 {
+            return None;
+        }
+        let mut others = self.displays.iter().enumerate().filter(|(i, _)| *i != index);
+        others.find_map(|(_, d)| {
+            let state = self.states.get(&d.plan.key);
+            let last = store::calibration_for(&d.history, state)?;
+            let as_measured = state.is_none_or(|s| last.stands(s));
+            (self.status(d).0 && as_measured && last.goal == self.settings.goal)
+                .then(|| (d.plan.name.clone(), last.clone()))
+        })
+    }
+
+    /// The display type to measure `d` with: the picked one, else `used`, else what suits it.
+    fn meter_type_for(&self, d: &Found, used: Option<&str>) -> String {
+        let types = self.meter.as_ref().map_or(&[][..], |m| &m.display_types);
+        let known = self.settings.meter_type(&d.plan.key).or(used);
+        settings::display_type(types, known, d.plan.wide_gamut)
+    }
+
+    /// The display type of the calibration a display now has.
+    fn calibrated_as<'a>(&self, d: &'a Found) -> Option<&'a str> {
+        let last = store::calibration_for(&d.history, self.states.get(&d.plan.key));
+        last.map(|r| r.meter_type.as_str())
     }
 
     fn drop_toast(&mut self) {
@@ -908,6 +952,16 @@ impl App {
                 if let (Some(d), Some(t)) = (self.displays.get(display), letter) {
                     self.settings.set_meter_type(&d.plan.key, &t.letter);
                     self.save_settings();
+                }
+            }
+            Message::Enter => {
+                // Only the meter's place is confirmed this way, the page's one main button.
+                if let Page::Running {
+                    step: Step::Place { .. },
+                    ..
+                } = self.page
+                {
+                    return self.handle(Message::Command(Command::Continue));
                 }
             }
             Message::Calibrate(only) => {
@@ -1450,7 +1504,7 @@ impl cosmic::Application for App {
 
     fn subscription(&self) -> Subscription<Message> {
         let every = if self.is_working() { 100 } else { 1000 };
-        let outputs = event::listen_with(|event, _, _| match event {
+        let outputs = event::listen_with(|event, status, _| match event {
             event::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Output(change, output))) => {
                 let name = match change {
                     wayland::OutputEvent::Created(info) => Some(info?.name?),
@@ -1460,6 +1514,11 @@ impl cosmic::Application for App {
                 Some(Message::Output(output, name))
             }
             event::Event::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
+            event::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter),
+                repeat: false,
+                ..
+            }) if status == event::Status::Ignored => Some(Message::Enter),
             _ => None,
         });
         Subscription::batch([
@@ -1509,7 +1568,7 @@ impl cosmic::Application for App {
                 step,
                 progress,
             } => self.running(*display, step, progress.as_ref()),
-            Page::Results(results) => results::view(results, self.expert),
+            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
             Page::ChooseByEye => self.choose_by_eye(),
             Page::Comparing(compare) => self.comparing(compare),
             Page::Ending(what) => ending(what),
@@ -1739,10 +1798,8 @@ impl App {
             })
             .collect();
         let drawing = widget::svg(art::desk(&monitors, self.settings.matching)).width(Length::Fill);
-        widget::container(drawing)
-            .max_width(art::DESK.0)
-            .center_x(Length::Fill)
-            .into()
+        let drawing = widget::container(drawing).max_width(art::DESK.0);
+        widget::container(drawing).center_x(Length::Fill).into()
     }
 
     fn goal_section(&self) -> Element<'_, Message> {
@@ -1763,12 +1820,14 @@ impl App {
                 } else {
                     widget::text::body(name)
                 };
+                let label = label.align_x(Alignment::Center);
                 // The default class puts a filled shape behind the picture.
                 let card = widget::button::custom_image_button(picture, None)
                     .class(art::card_style(chosen))
                     .selected(chosen)
                     .on_press_maybe(usable.then_some(Message::Goal(i)))
                     .width(Length::Fill);
+                let card = widget::container(card).max_width(art::CARD.0);
                 widget::column::with_children(vec![card.into(), label.into()])
                     .spacing(6)
                     .align_x(Alignment::Center)
@@ -1834,9 +1893,11 @@ impl App {
                 let check = widget::button::standard("Check");
                 buttons.push(check.on_press_maybe(ready.then_some(Message::Check(i))).into());
             }
-            if !together && self.displays.len() > 1 {
-                // The missing file is the one main thing while it is missing.
-                let calibrate = if self.needs_import() {
+            let alone = together && self.reference(i).is_some();
+            if (!together && self.displays.len() > 1) || alone {
+                // The missing file is the one main thing while it is missing, and calibrating
+                // all of them while they are to match.
+                let calibrate = if alone || self.needs_import() {
                     widget::button::standard("Calibrate…")
                 } else {
                     widget::button::suggested("Calibrate…")
@@ -2114,7 +2175,7 @@ impl App {
         let mut section = ui::section().title(d.plan.name.as_str());
         if let Some(m) = &self.meter {
             let names: Vec<String> = m.display_types.iter().map(|t| t.name.clone()).collect();
-            let letter = self.meter_type(&d.plan.key);
+            let letter = self.meter_type_for(d, None);
             let selected = m.display_types.iter().position(|t| t.letter == letter);
             section = section.add(ui::item(
                 "Backlight",
@@ -2150,7 +2211,7 @@ impl App {
         if d.history.len() > 1 {
             let lines = d.history.iter().rev().take(8).map(|r| -> Element<'_, Message> {
                 let kind = if r.kind == Kind::Check { "Check" } else { "Calibration" };
-                let when = words::age(now().saturating_sub(r.taken_at));
+                let when = words::age(r.taken_at, now());
                 widget::row::with_children(vec![
                     widget::text::caption(format!("{kind}, {when}"))
                         .width(Length::Fill)
@@ -2382,6 +2443,7 @@ fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
 mod tests {
     use super::*;
     use cosmic::Application as _;
+    use meridian_core::color::D65;
     use meridian_core::ddc::PanelState;
 
     struct Temp(PathBuf);
@@ -2508,6 +2570,41 @@ mod tests {
         let (mut app, _temp) = waiting("again");
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1));
+    }
+
+    #[test]
+    fn one_display_that_needs_it_is_aimed_at_what_the_other_reached() {
+        let (mut app, _temp) = app("reference");
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        app.states.clear();
+        app.setups.clear();
+        let mut good = words::tests::record(now(), Kind::Calibration);
+        good.white = D65.at_luminance(97.0);
+        good.target.luminance = 100.0;
+        app.displays[0].history = vec![good];
+        let plan = app.plan(Kind::Calibration, Some(1)).unwrap();
+        assert_eq!(plan.matched_to.as_deref(), Some("Wide-gamut display"));
+        assert!((plan.target.luminance - 97.0).abs() < 1e-9);
+        assert_eq!(plan.displays.len(), 1);
+        // The good one, or a goal the other was not made for, takes nothing from the other.
+        assert_eq!(app.plan(Kind::Calibration, Some(0)).unwrap().matched_to, None);
+        app.settings.goal = Goal::Print;
+        assert_eq!(app.plan(Kind::Calibration, Some(1)).unwrap().matched_to, None);
+        app.settings.goal = Goal::Accurate;
+        app.settings.matching = false;
+        assert_eq!(app.plan(Kind::Calibration, Some(1)).unwrap().matched_to, None);
+    }
+
+    #[test]
+    fn a_check_measures_with_the_display_type_of_the_calibration() {
+        let (mut app, _temp) = app("type");
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        app.states.clear();
+        app.meter = Some(App::simulated_meter());
+        app.displays[0].history = vec![words::tests::record(now(), Kind::Calibration)];
+        let used = |kind| app.plan(kind, Some(0)).unwrap().displays[0].meter_type.clone();
+        assert_eq!(used(Kind::Check), "e");
+        assert_eq!(used(Kind::Calibration), "b");
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::{fs, io};
 use meridian_core::color::{Chromaticity, D50, D65};
 use meridian_core::goal::{Goal, Target};
 use meridian_hw::hardware::DEFAULT_METER_TYPE;
+use meridian_hw::spotread::DisplayType;
 use meridian_hw::store::xdg_dir;
 use serde::{Deserialize, Serialize};
 
@@ -116,13 +117,32 @@ impl Settings {
         PATCH_COUNTS[usize::from(self.thorough)].1
     }
 
-    pub fn meter_type(&self, display: &str) -> &str {
-        self.meter_types.get(display).map_or(DEFAULT_METER_TYPE, String::as_str)
+    /// The display type the user picked for this display.
+    pub fn meter_type(&self, display: &str) -> Option<&str> {
+        self.meter_types.get(display).map(String::as_str)
     }
 
     pub fn set_meter_type(&mut self, display: &str, letter: &str) {
         self.meter_types.insert(display.into(), letter.into());
     }
+}
+
+/// The display type to measure with: the `known` one, picked or used before, if the meter has
+/// it. Else a panel with a wide color range gets the meter's type for phosphor (PFS) LEDs, the
+/// usual backlight of those. A type for red, green and blue LEDs is not that one, so without
+/// it white LED is used, and at last the meter's first.
+pub fn display_type(types: &[DisplayType], known: Option<&str>, wide: bool) -> String {
+    let has = |letter: &&str| types.is_empty() || types.iter().any(|t| t.letter == *letter);
+    let by_range = types
+        .iter()
+        .find(|t| wide && t.name.contains("PFS"))
+        .map(|t| t.letter.as_str());
+    let letter = known
+        .filter(has)
+        .or(by_range)
+        .or(Some(DEFAULT_METER_TYPE).filter(has))
+        .or(types.first().map(|t| t.letter.as_str()));
+    letter.unwrap_or(DEFAULT_METER_TYPE).to_string()
 }
 
 #[cfg(test)]
@@ -154,6 +174,27 @@ mod tests {
         s.use_default_target();
         assert!(!s.default_moved_on());
         assert_eq!(s.target(), Goal::Accurate.target());
+    }
+
+    #[test]
+    fn a_wide_panel_gets_the_meters_type_for_it_unless_one_was_picked() {
+        let kind = |letter: &str, name: &str| DisplayType {
+            letter: letter.into(),
+            name: name.into(),
+        };
+        let types = [
+            kind("l", "Generic"),
+            kind("e", "LCD, White LED Backlight"),
+            kind("b", "LCD, Wide Gamut RGB LED Backlight"),
+            kind("p", "LCD PFS Phosphor WLED"),
+        ];
+        assert_eq!(display_type(&types, None, true), "p");
+        assert_eq!(display_type(&types[..3], None, true), "e");
+        assert_eq!(display_type(&types, None, false), "e");
+        assert_eq!(display_type(&types, Some("l"), true), "l");
+        assert_eq!(display_type(&types, Some("zz"), true), "p");
+        assert_eq!(display_type(&types[..2], None, true), "e");
+        assert_eq!(display_type(&types[..1], None, false), "l");
     }
 
     #[test]

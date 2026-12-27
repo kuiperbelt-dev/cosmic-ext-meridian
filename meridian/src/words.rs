@@ -1,5 +1,7 @@
 //! Measurements in plain words.
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use meridian_core::color::{Chromaticity, Xyz};
 use meridian_core::ddc::{PanelState, is_user_preset};
 use meridian_core::gamut::{self, Triangle};
@@ -33,33 +35,66 @@ pub fn brightness(chosen: f64, standard: f64) -> String {
     }
 }
 
-pub fn age(seconds: u64) -> String {
+/// How long ago `at` was, or its date once that is more than a week.
+pub fn age(at: u64, now: u64) -> String {
+    let seconds = now.saturating_sub(at);
     let count = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
     match seconds {
         0..60 => "just now".into(),
         60..3600 => count(seconds / 60, "minute"),
         3600..86_400 => count(seconds / 3600, "hour"),
-        _ => count(seconds / 86_400, "day"),
+        _ if seconds / 86_400 <= 7 => count(seconds / 86_400, "day"),
+        _ => date(at, now, &TimeZone::system()),
     }
+}
+
+/// "Jun 10", with the year when it is not this one.
+fn date(at: u64, now: u64, zone: &TimeZone) -> String {
+    let day = |seconds: u64| {
+        let seconds = i64::try_from(seconds).unwrap_or_default();
+        Timestamp::from_second(seconds)
+            .unwrap_or_default()
+            .to_zoned_datetime(zone.clone())
+    };
+    let (then, today) = (day(at), day(now));
+    let format = if then.year() == today.year() {
+        "%b %-d"
+    } else {
+        "%b %-d, %Y"
+    };
+    then.strftime(format).to_string()
+}
+
+/// After this long a result is no longer taken to hold without a check.
+const CHECK_AFTER: u64 = 60 * 86_400;
+
+/// When the display was last found as it should be: measured, checked or matched by eye.
+fn confirmed(history: &[Record], eye: Option<&ByEye>, is: Standing) -> u64 {
+    let Some(calibration) = store::calibration_for(history, is.state) else {
+        return 0;
+    };
+    let checks = history.iter().filter(|r| r.kind == Kind::Check);
+    let checks = checks.filter(|r| (r.brightness, r.gains) == (calibration.brightness, calibration.gains));
+    let checked = checks.filter(|r| holds(r, calibration)).map(|r| r.taken_at);
+    let by_eye = eye.map(|e| e.taken_at);
+    checked.chain(by_eye).fold(calibration.taken_at, u64::max)
 }
 
 /// What a setup does to each of these displays.
 pub fn setup(setup: &Setup, displays: &[&DisplayPlan]) -> String {
-    let one = |d: &&DisplayPlan| {
-        let state = setup.displays.get(&d.key)?;
-        let mode = if state.preset == SRGB_PRESET {
-            " in sRGB mode"
-        } else {
-            ""
-        };
-        Some(format!("{} at {}{mode}", d.sized_name(), state.brightness))
-    };
-    let all: Vec<String> = displays.iter().filter_map(one).collect();
-    if all.is_empty() {
-        "Its displays are not connected".into()
-    } else {
-        all.join(", ")
+    let states: Vec<_> = displays.iter().filter_map(|d| setup.displays.get(&d.key)).collect();
+    if states.is_empty() {
+        return "Its displays are not connected".into();
     }
+    // One line: the brightness of each, in the order of the displays above.
+    let levels: Vec<String> = states.iter().map(|s| s.brightness.to_string()).collect();
+    let levels = match levels.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => levels.concat(),
+    };
+    let srgb = states.iter().any(|s| s.preset == SRGB_PRESET);
+    let mode = if srgb { ", sRGB mode" } else { "" };
+    format!("Brightness {levels}{mode}")
 }
 
 /// How a display is set now, where it can tell.
@@ -142,7 +177,11 @@ pub fn brightness_told(r: &Record) -> String {
 /// The state of a display, from its history (oldest first), its last match by eye and how it
 /// is set. True when it was measured and can be relied on.
 pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> (bool, String) {
-    let (good, mut told) = standing(history, eye, is, now);
+    let (mut good, mut told) = standing(history, eye, is, now);
+    if good && now.saturating_sub(confirmed(history, eye, is)) > CHECK_AFTER {
+        good = false;
+        told += ". Check it again";
+    }
     // Picking another goal changes nothing until the next calibration.
     let made = store::calibration_for(history, is.state).map(|c| c.goal);
     if let (Some(made), Some(chosen)) = (made, is.chosen)
@@ -167,7 +206,7 @@ fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> 
         })
     });
     let by_eye = eye.map(|e| {
-        let when = age(now.saturating_sub(e.taken_at));
+        let when = age(e.taken_at, now);
         match &e.beside {
             Some(beside) => format!("matched by eye with the {beside}, {when}"),
             None => format!("brightness set by eye, {when}"),
@@ -188,7 +227,7 @@ fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> 
     }
     let off = left_off(calibration);
     let done = if off.is_none() { "Calibrated" } else { "Profile made" };
-    let when = age(now.saturating_sub(calibration.taken_at));
+    let when = age(calibration.taken_at, now);
     let calibrated = format!("{done} for {}, {when}", goal_name(calibration.goal));
     if let Some(state) = is.state.filter(|_| !stands) {
         if !calibration.in_mode(state) {
@@ -214,7 +253,7 @@ fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> 
     let same = |r: &Record| (r.brightness, r.gains) == (calibration.brightness, calibration.gains);
     let mut checks = history.iter().rev().filter(|r| r.kind == Kind::Check);
     if let Some(check) = checks.find(|r| r.taken_at >= calibration.taken_at && same(r)) {
-        let checked = age(now.saturating_sub(check.taken_at));
+        let checked = age(check.taken_at, now);
         return if let Some(off) = off.filter(|_| holds(check, calibration)) {
             (false, format!("{calibrated}. {off}"))
         } else if holds(check, calibration) {
@@ -304,6 +343,17 @@ pub fn match_words(a: &Record, b: &Record) -> String {
     side_by_side(a.white_point().delta_uv(b.white_point()), (high / low - 1.0) * 100.0)
 }
 
+/// Whether an sRGB mode alone keeps the whites of two displays matched for Accurate apart.
+/// Vivid leaves that mode, so the white can be adjusted.
+pub fn held_by_srgb(a: &Record, b: &Record) -> bool {
+    let seen = a.as_seen || b.as_seen;
+    let apart = a.white_point().delta_uv(b.white_point()) > 0.004;
+    let holds = |r: &Record, other: &Record| {
+        r.goal == Goal::Accurate && r.srgb_mode() && !r.white_on_target() && other.white_on_target()
+    };
+    !seen && apart && (holds(a, b) || holds(b, a))
+}
+
 /// Two matched displays beside each other: the distance between their whites in u'v', and how
 /// much brighter the brighter one is, in percent.
 fn side_by_side(whites_apart: f64, percent: f64) -> String {
@@ -379,6 +429,16 @@ pub(crate) mod tests {
         }
     }
 
+    fn eye(taken_at: u64) -> ByEye {
+        ByEye {
+            taken_at,
+            beside: Some("Other".into()),
+            brightness: 40,
+            gains: None,
+            pair: None,
+        }
+    }
+
     #[test]
     fn status_follows_the_latest_result() {
         let day = 86_400;
@@ -399,13 +459,6 @@ pub(crate) mod tests {
         dim.white = D65.at_luminance(100.0);
         let drifted = [first, dim];
         assert!(!status(&drifted, None, Standing::default(), 3 * day).0);
-        let eye = |taken_at| ByEye {
-            taken_at,
-            beside: Some("Other".into()),
-            brightness: 40,
-            gains: None,
-            pair: None,
-        };
         // A match by eye counts from when it was made, until the next calibration.
         let (ok, text) = status(&drifted, Some(&eye(2 * day)), Standing::default(), 3 * day);
         assert!(
@@ -753,10 +806,66 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ages_read_naturally() {
-        assert_eq!(age(5), "just now");
-        assert_eq!(age(60), "1 minute ago");
-        assert_eq!(age(7300), "2 hours ago");
-        assert_eq!(age(86_400), "1 day ago");
+    fn vivid_is_offered_only_where_an_srgb_mode_keeps_the_whites_apart() {
+        let mut held = record(0, Kind::Calibration);
+        held.preset = Some(SRGB_PRESET);
+        held.white = Chromaticity { x: 0.3073, y: 0.3370 }.at_luminance(120.0);
+        held.delta_uv = held.white.chromaticity().delta_uv(D65);
+        let good = record(0, Kind::Calibration);
+        assert!(held_by_srgb(&held, &good));
+        assert!(held_by_srgb(&good, &held));
+        assert!(!held_by_srgb(&good, &good));
+        // Without the mode, or when the other is off too, Vivid is no answer.
+        let free = Record {
+            preset: None,
+            ..held.clone()
+        };
+        assert!(!held_by_srgb(&free, &good));
+        assert!(!held_by_srgb(&held, &free));
+        let vivid = Record {
+            goal: Goal::Vivid,
+            ..held.clone()
+        };
+        assert!(!held_by_srgb(&vivid, &good));
+        let by_eye = Record {
+            as_seen: true,
+            ..good.clone()
+        };
+        assert!(!held_by_srgb(&held, &by_eye));
+    }
+
+    #[test]
+    fn ages_read_naturally_and_become_dates_after_a_week() {
+        // 2026-06-10 12:00 UTC.
+        let june = 1_781_092_800;
+        assert_eq!(age(june, june + 5), "just now");
+        assert_eq!(age(june, june + 60), "1 minute ago");
+        assert_eq!(age(june, june + 7300), "2 hours ago");
+        assert_eq!(age(june, june + 7 * 86_400), "7 days ago");
+        assert_eq!(age(june, june + 8 * 86_400), "Jun 10");
+        assert_eq!(age(june, june + 300 * 86_400), "Jun 10, 2026");
+    }
+
+    #[test]
+    fn after_sixty_days_a_calibration_asks_to_be_checked() {
+        let day = 86_400;
+        let june = 1_781_092_800;
+        let calibration = record(june, Kind::Calibration);
+        let told = |history: &[Record], eye: Option<&ByEye>, days: u64| {
+            status(history, eye, Standing::default(), june + days * day)
+        };
+        assert_eq!(
+            told(std::slice::from_ref(&calibration), None, 60),
+            (true, "Calibrated for Accurate, Jun 10".into())
+        );
+        assert_eq!(
+            told(std::slice::from_ref(&calibration), None, 61),
+            (false, "Calibrated for Accurate, Jun 10. Check it again".into())
+        );
+        // A check that still agreed, or a later match by eye, starts the time again.
+        let check = record(june + 40 * day, Kind::Check);
+        assert!(told(&[calibration.clone(), check.clone()], None, 100).0);
+        assert!(!told(&[calibration.clone(), check], None, 101).0);
+        assert!(told(std::slice::from_ref(&calibration), Some(&eye(june + 40 * day)), 100).0);
     }
 }

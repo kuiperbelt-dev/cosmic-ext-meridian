@@ -114,6 +114,7 @@ impl FakeRig {
                     size: Some([(940, 400), (800, 335)][i.min(1)]),
                 }),
                 meter_type: "e".into(),
+                wide_gamut: i == 0,
             })
             .collect()
     }

@@ -89,7 +89,7 @@ dim display limits the others. It does not give them the same color range.
 1. Plug in the meter. The line beside the button says when it is connected.
 2. For a Spyder 4 or 5, press **Choose file…** if it is shown, and choose the installer file that came
    with the meter. You do this once.
-3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button.
+3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button. With matching on, a display that needs it has one too while another is as measured: it is brought to what that one reached.
 4. **Let your displays warm up.** The count is 15 minutes from when the computer started or woke, for a calibration
    or a check. If the displays have been on for a while, press **Start now**. The page says how long the run
    takes, and a notification tells you when to move the meter and when it is done.
@@ -208,6 +208,8 @@ minute, without changing the monitor. It needs the meter.
 The line then says either that the display is still accurate or that it drifted. Drifted means the white moved,
 brightness changed by more than 10%, or colors are visibly off. Calibrate it again.
 
+After 60 days without a calibration, a check or a match by eye, the line says **Check it again**.
+
 ## Setups
 
 A setup is how all displays are set, under a name: for example one for day and one for night.
@@ -244,11 +246,12 @@ Press **Expert details** at the bottom of the window.
 | White point | D50, D55, D65, D75 | The goal's |
 | Brightness | 40 to 500 cd/m², in steps of 5 | The goal's |
 | Measurement | Fast (90 color patches) or Thorough (400) | Fast |
-| Backlight, per display | The types your meter knows | White LED |
+| Backlight, per display | The types your meter knows | From the display's color range |
 
 - White point and brightness belong to the chosen goal. **Use default** restores them.
 - Thorough takes about half an hour per display with a Spyder 5.
 - Set **Backlight** to what your monitor's specifications say. The wrong one skews the measured white.
+  Meridian starts on White LED, or on the PFS type for a wide-gamut display if your meter has one.
 
 Below are the measured white and its distance from the target, brightness, color error, the monitor's settings,
 and the last eight results. Color error is ΔE2000: about 1 is hard to see. Meridian calls a result accurate at
@@ -274,10 +277,11 @@ With several meters plugged in, ArgyllCMS's first one is used. Reports about unt
 | Esc | Closes the About panel, or leaves the warm-up and result pages |
 | Tab, Shift+Tab | Moves to the next or previous button or field |
 | Space or Enter | Presses the button that has the keyboard |
+| Enter | When the meter is in place, starts |
 | Enter | On the colored screen while adjusting by hand, continues |
 | Enter | In the setup name field, saves |
 
-Sliders, switches and drop-down lists cannot be reached with the keyboard. Space does not press the window's own
+Sliders and drop-down lists cannot be reached with the keyboard. Space does not press the window's own
 minimize, maximize and close buttons; Enter does.
 
 ## Command line

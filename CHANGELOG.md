@@ -2,6 +2,14 @@
 
 ## 0.1.4 (not released yet)
 
+- Enter starts measuring once the meter is in place.
+- In a wide window the drawing of the displays is centered, and the frame of the chosen goal fits its picture.
+- Each setup is described in one line, and white squares stay visible in the light theme.
+- A laptop screen is called "Built-in display", and a display without a name is named for its maker, not by a code.
+- A wide-gamut display starts with the meter's PFS Backlight type, if it has one.
+- When a monitor's sRGB mode keeps two whites apart, the result says so and offers Vivid for next time.
+- While displays are to match, one that needs it can be calibrated alone, to what the other one reached.
+- After 60 days without a calibration or check, a display is marked to be checked again. Older results show their date.
 - How long a run takes is said before it starts, and a notification tells you when to move the meter and when it is done.
 - The warm-up is asked about before every calibration and check, also when the app has been open a while.
 - Without a meter the window says what one is, links to the ones that work, and grays out the goals.

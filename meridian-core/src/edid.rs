@@ -1,5 +1,7 @@
 //! Who a display is, from the first block of its EDID.
 
+use crate::gamut;
+
 /// Identity that stays with the monitor whatever connector it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayId {
@@ -40,6 +42,22 @@ impl DisplayId {
             .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
             .collect()
     }
+}
+
+/// Whether the colors the EDID block gives for the panel reach well past sRGB, as those of
+/// Display P3 and Adobe RGB monitors do.
+pub fn wide_gamut(edid: &[u8]) -> bool {
+    let Some(block) = edid.get(..128) else {
+        return false;
+    };
+    // Ten bits each: eight in a byte of its own, the lowest two packed in bytes 25 and 26.
+    let value = |at: usize| {
+        let low = block[25 + at / 4] >> (6 - 2 * (at % 4)) & 3;
+        f64::from(u16::from(block[27 + at]) << 2 | u16::from(low)) / 1024.0
+    };
+    let panel = [0, 2, 4].map(|at| (value(at), value(at + 1)));
+    let srgb = gamut::SRGB.map(|c| (c.x, c.y));
+    gamut::area(&panel) >= 1.2 * gamut::area(&srgb)
 }
 
 /// The text of the display descriptor with this tag.
@@ -88,6 +106,24 @@ mod tests {
         let id = DisplayId::parse(&edid(&[])).unwrap();
         assert_eq!(id.serial, "22136");
         assert_eq!(id.name, None);
+    }
+
+    #[test]
+    fn a_panel_well_past_srgb_is_wide() {
+        // Red, green and blue as x, y, the way the block packs them.
+        let with = |colors: [f64; 6]| {
+            let mut b = edid(&[]);
+            let raw = colors.map(|c| (c * 1024.0).round() as u16);
+            for (at, v) in raw.iter().enumerate() {
+                b[25 + at / 4] |= ((v & 3) as u8) << (6 - 2 * (at % 4));
+                b[27 + at] = (v >> 2) as u8;
+            }
+            b
+        };
+        assert!(!wide_gamut(&with([0.64, 0.33, 0.30, 0.60, 0.15, 0.06])), "sRGB");
+        assert!(wide_gamut(&with([0.68, 0.32, 0.265, 0.69, 0.15, 0.06])), "Display P3");
+        assert!(!wide_gamut(&edid(&[])), "nothing given");
+        assert!(!wide_gamut(&[0; 20]));
     }
 
     #[test]

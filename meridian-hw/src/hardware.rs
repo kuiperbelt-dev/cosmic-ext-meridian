@@ -37,6 +37,7 @@ impl From<&Display> for DisplayPlan {
             connector: d.connector.clone(),
             desk: None,
             meter_type: DEFAULT_METER_TYPE.into(),
+            wide_gamut: d.wide_gamut,
         }
     }
 }
