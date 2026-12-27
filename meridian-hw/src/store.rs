@@ -76,6 +76,11 @@ pub struct Record {
 }
 
 impl Record {
+    /// So far off that measuring again is the thing to do: twice what counts as good.
+    pub fn very_bad(&self) -> bool {
+        self.accuracy.average > 4.0 || self.accuracy.worst > 10.0
+    }
+
     /// The white point is where it was aimed, as far as an eye can tell.
     pub fn white_on_target(&self) -> bool {
         self.delta_uv <= 0.004
@@ -258,6 +263,17 @@ pub(crate) fn sample(taken_at: u64, kind: Kind) -> Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twice_what_counts_as_good_is_very_bad() {
+        for (average, worst, bad) in [(1.9, 4.9, false), (3.9, 9.9, false), (4.1, 5.0, true), (1.0, 10.1, true)] {
+            let record = Record {
+                accuracy: Accuracy { average, worst },
+                ..sample(0, Kind::Calibration)
+            };
+            assert_eq!(record.very_bad(), bad, "{average} {worst}");
+        }
+    }
 
     #[test]
     fn history_comes_back_in_time_order_and_skips_damage() {

@@ -166,6 +166,8 @@ enum Message {
     ToastExpired(u32),
     /// Shows a result again after Undo.
     BringBack,
+    /// Puts the settings back and calibrates the displays of the result again.
+    MeasureAgain,
     /// A result left from an earlier run was installed, or not.
     KeptLater(Result<(), String>),
     FocusDialog,
@@ -211,6 +213,8 @@ struct App {
     toast_number: u32,
     /// A result from before the app started has been looked for.
     offered: bool,
+    /// What to calibrate once the running job has put the settings back.
+    again: Option<Option<usize>>,
     about: cosmic::widget::about::About,
     /// How far the page is scrolled.
     scrolled: AbsoluteOffset,
@@ -634,7 +638,10 @@ impl App {
             Ok(Ending::Undone) => {
                 self.page = Page::Home;
                 self.look_for_left_changed();
-                return self.tell(Toast::Undone);
+                return match self.again.take() {
+                    Some(only) => self.handle(Message::Calibrate(only)),
+                    None => self.tell(Toast::Undone),
+                };
             }
             Ok(_) => {}
             Err(e) => self.notice = Some(format!("{e:#}")),
@@ -754,6 +761,22 @@ impl App {
             Message::WarmedUp => {
                 if let Page::WarmUp(plan) = std::mem::replace(&mut self.page, Page::Home) {
                     self.start(plan);
+                }
+            }
+            Message::MeasureAgain => {
+                let Page::Results(results) = &self.page else {
+                    return Task::none();
+                };
+                // One display's result is measured again alone.
+                let only = results.only().and_then(|name| {
+                    self.displays.iter().position(|d| d.plan.name == name)
+                });
+                if let Some(job) = &self.job {
+                    job.send(Command::Undo);
+                    self.again = Some(only);
+                    self.page = Page::Ending("Putting your settings back");
+                } else {
+                    return self.handle(Message::Calibrate(only));
                 }
             }
             Message::Command(command) => {
@@ -1111,6 +1134,7 @@ impl cosmic::Application for App {
             toast: None,
             toast_number: 0,
             offered: false,
+            again: None,
             setup_name: String::new(),
             switching: false,
             asked_for_meter: None,
@@ -1920,8 +1944,10 @@ impl App {
         }
         let mut parts = vec![self.desk(on.map(|d| d.key.as_str()), screen)];
         if let Step::Place { trouble } = step {
+            let again = *trouble == Some(Trouble::Moved);
+            let back = if again { "back on" } else { "on" };
             parts.push(
-                widget::text::title3(format!("Put the meter on the {name}"))
+                widget::text::title3(format!("Put the meter {back} the {name}"))
                     .align_x(Alignment::Center)
                     .into(),
             );
@@ -1930,15 +1956,22 @@ impl App {
                     "The meter did not see this display. Check that it is on this one, facing the glass."
                 }
                 Trouble::NoMeter => "The meter did not answer. Check that it is plugged in.",
+                Trouble::Moved => "The meter moved. Put it back near the middle, then continue.",
             });
             parts.extend(wrong.map(|w| widget::warning(w).into()));
             parts.push(centered_text(
                 "Near the middle, flat against the glass. Tilt the screen back a little so the meter rests on it.",
             ));
-            parts.push(centered_text(
-                "Then press Start. The screen will fill with changing colors until this display is done.",
-            ));
-            let start = widget::button::suggested("The meter is in place. Start");
+            if !again {
+                parts.push(centered_text(
+                    "Then press Start. The screen will fill with changing colors until this display is done.",
+                ));
+            }
+            let start = widget::button::suggested(if again {
+                "Continue"
+            } else {
+                "The meter is in place. Start"
+            });
             parts.push(
                 widget::row::with_children(vec![
                     widget::button::standard("Cancel").on_press(Message::Cancel).into(),
@@ -2135,6 +2168,13 @@ mod tests {
         let _ = app.update(Message::Command(Command::Undo));
         let _ = app.update(Message::ToastExpired(app.toast_number));
         assert_eq!(unfinished::load(&data), None);
+    }
+
+    #[test]
+    fn measuring_again_starts_a_calibration_of_the_display() {
+        let (mut app, _temp) = waiting("again");
+        let _ = app.update(Message::MeasureAgain);
+        assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1));
     }
 
     #[test]

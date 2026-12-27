@@ -33,6 +33,8 @@ use crate::{recovery, store, unfinished};
 pub const SRGB_PRESET: u16 = 0x01;
 /// Less light than this on a white patch means the meter is not on it.
 const LIT: f64 = 5.0;
+/// White is measured again after this many patches, to see that the meter is still in place.
+const WHITE_EVERY: usize = 15;
 
 pub trait Screen {
     fn show(&mut self, scene: Scene) -> Result<()>;
@@ -138,6 +140,32 @@ pub enum Trouble {
     NotSeen,
     /// The meter cannot be started, as when it was unplugged to move it.
     NoMeter,
+    /// White no longer reads as it did, part way through measuring.
+    Moved,
+}
+
+/// Two readings of the same white, as near as a meter left in place takes them.
+fn same_white(a: Xyz, b: Xyz) -> bool {
+    (a.y / b.y - 1.0).abs() <= 0.05 && a.chromaticity().delta_uv(b.chromaticity()) <= 0.006
+}
+
+/// Stands in while a display is uncovered and the meter is being put back.
+struct Away;
+
+impl Screen for Away {
+    fn show(&mut self, _: Scene) -> Result<()> {
+        bail!("the display is not covered")
+    }
+
+    fn confirmed(&mut self) -> bool {
+        false
+    }
+}
+
+impl Meter for Away {
+    fn read(&mut self) -> Result<Xyz, MeterError> {
+        Err(MeterError::Failed("the meter is not in place".into()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -617,10 +645,10 @@ impl Session<'_> {
             self.queued = queue.len();
             let display = &self.plan.displays[index];
             let target = shared_target(self.plan.target, &capabilities).target;
-            let (mut station, mut meter, white) = self.place(rig, display)?;
+            let (mut station, mut meter, white) = self.place(rig, display, None)?;
             self.before.entry(index).or_insert(white);
             if self.plan.kind == Kind::Check {
-                finished.push(self.check(index, &mut station, &mut meter)?);
+                finished.push(self.check(index, rig, &mut station, &mut meter, white)?);
                 continue;
             }
             let (white, max, aim) = self.adjust(index, &mut station, &mut meter, target, snapshots)?;
@@ -650,7 +678,7 @@ impl Session<'_> {
                 }
             }
             target.luminance *= brighter;
-            finished.push(self.characterize(index, &mut station, &mut meter, target, white, work)?);
+            finished.push(self.characterize(index, rig, &mut station, &mut meter, target, white, work)?);
         }
         finished.sort_by_key(|f| f.index);
         Ok(finished)
@@ -658,8 +686,12 @@ impl Session<'_> {
 
     /// Asks for the meter to be put on the display, and covers the display only once the user
     /// says it is there. Asks again when the meter cannot be found there.
-    fn place(&mut self, rig: &mut dyn Rig, display: &DisplayPlan) -> Result<(Station, Box<dyn Meter>, Xyz)> {
-        let mut trouble = None;
+    fn place(
+        &mut self,
+        rig: &mut dyn Rig,
+        display: &DisplayPlan,
+        mut trouble: Option<Trouble>,
+    ) -> Result<(Station, Box<dyn Meter>, Xyz)> {
         // A meter that has found its zero is kept, so it need not do that again.
         let mut zeroed = None;
         if self.plan.zero_first {
@@ -872,26 +904,73 @@ impl Session<'_> {
         }
     }
 
+    /// Reads the patches, and white after every few of them. When white has changed, the
+    /// display is uncovered and the meter asked for again, and only the patches since the
+    /// last good white are read anew. The whites are not among the samples returned.
     fn measure(
         &mut self,
+        rig: &mut dyn Rig,
         station: &mut Station,
         meter: &mut Box<dyn Meter>,
         patches: &[[u8; 3]],
         title: &str,
+        white: Xyz,
         step: impl Fn(usize, usize, [u8; 3]) -> Step,
     ) -> Result<Vec<Sample>> {
         self.guard(station)?;
         let total = patches.len();
         let mut samples = Vec::with_capacity(total);
-        for (done, &rgb) in patches.iter().enumerate() {
-            let progress = self.step(step(done, total, rgb))?;
-            let mut scene = self.scene(rgb, title, "Esc stops");
-            scene.progress = Some(progress);
+        while samples.len() < total {
+            let good = samples.len();
+            let mut read = Vec::new();
+            for (done, &rgb) in patches.iter().enumerate().skip(good).take(WHITE_EVERY) {
+                let progress = self.step(step(done, total, rgb))?;
+                let mut scene = self.scene(rgb, title, "Esc stops");
+                scene.progress = Some(progress);
+                station.screen.show(scene.clone())?;
+                let xyz = meter.read()?;
+                read.push((Sample { rgb, xyz }, scene));
+            }
+            let mut scene = read.last().map(|(_, scene)| scene.clone()).unwrap_or_default();
+            scene.rgb = [255; 3];
             station.screen.show(scene)?;
-            let xyz = meter.read()?;
-            samples.push(Sample { rgb, xyz });
+            if same_white(meter.read()?, white) {
+                samples.extend(read.into_iter().map(|(sample, _)| sample));
+            } else {
+                // A changed brightness or a tint is named as what it is.
+                self.guard(station)?;
+                self.place_again(rig, station, meter, Trouble::Moved, white)?;
+            }
         }
         Ok(samples)
+    }
+
+    /// Uncovers the display and asks for the meter until white reads as it did.
+    fn place_again(
+        &mut self,
+        rig: &mut dyn Rig,
+        station: &mut Station,
+        meter: &mut Box<dyn Meter>,
+        mut trouble: Trouble,
+        white: Xyz,
+    ) -> Result<()> {
+        drop(std::mem::replace(
+            station,
+            Station {
+                control: None,
+                screen: Box::new(Away),
+            },
+        ));
+        drop(std::mem::replace(meter, Box::new(Away)));
+        let display = &self.plan.displays[self.current];
+        loop {
+            let (again, ready, now) = self.place(rig, display, Some(trouble))?;
+            if same_white(now, white) {
+                (*station, *meter) = (again, ready);
+                return Ok(());
+            }
+            trouble = Trouble::Moved;
+        }
     }
 
     /// Measures the display as it now is, builds its profile and checks the profile on
@@ -899,6 +978,7 @@ impl Session<'_> {
     fn characterize(
         &mut self,
         index: usize,
+        rig: &mut dyn Rig,
         station: &mut Station,
         meter: &mut Box<dyn Meter>,
         target: Target,
@@ -910,9 +990,15 @@ impl Session<'_> {
         fs::create_dir_all(&dir)?;
         let patches = argyll::patches(&dir, self.plan.patches, &self.ch.cancel)?;
         let total = patches.len();
-        let samples = self.measure(station, meter, &patches, "Measuring", |done, total, patch| {
-            Step::Measure { done, total, patch }
-        })?;
+        let samples = self.measure(
+            rig,
+            station,
+            meter,
+            &patches,
+            "Measuring",
+            white,
+            |done, total, patch| Step::Measure { done, total, patch },
+        )?;
 
         self.step(Step::Profile)?;
         let kind = match self.plan.goal {
@@ -927,7 +1013,7 @@ impl Session<'_> {
             .dirs
             .profiles
             .join(format!("meridian-{}-{taken_at}.icc", display.key));
-        let (_, checked) = self.verify(station, meter, &profile)?;
+        let (_, checked) = self.verify(rig, station, meter, white, &profile)?;
 
         let (preset, brightness, gains) = settings(station);
         let others = self.plan.displays.iter().filter(|d| d.key != display.key);
@@ -961,26 +1047,41 @@ impl Session<'_> {
 
     fn verify(
         &mut self,
+        rig: &mut dyn Rig,
         station: &mut Station,
         meter: &mut Box<dyn Meter>,
+        white: Xyz,
         profile: &Path,
     ) -> Result<(Xyz, Vec<Checked>)> {
         let predicted = argyll::predict(profile, &CHECK_PATCHES)?;
-        let measured = self.measure(station, meter, &CHECK_PATCHES, "Checking", |done, total, patch| {
-            Step::Verify { done, total, patch }
-        })?;
+        let measured = self.measure(
+            rig,
+            station,
+            meter,
+            &CHECK_PATCHES,
+            "Checking",
+            white,
+            |done, total, patch| Step::Verify { done, total, patch },
+        )?;
         Ok((measured[0].xyz, compare(&measured, &predicted)))
     }
 
     /// Measures the display against the profile and target of its last calibration.
-    fn check(&mut self, index: usize, station: &mut Station, meter: &mut Box<dyn Meter>) -> Result<Finished> {
+    fn check(
+        &mut self,
+        index: usize,
+        rig: &mut dyn Rig,
+        station: &mut Station,
+        meter: &mut Box<dyn Meter>,
+        placed: Xyz,
+    ) -> Result<Finished> {
         let display = &self.plan.displays[index];
         let state = station.control.as_mut().and_then(|c| PanelState::read(c).ok());
         let history = store::history(&self.plan.dirs.data, &display.key);
         let last = store::calibration_for(&history, state.as_ref())
             .context("this display has not been calibrated yet")?
             .clone();
-        let (white, checked) = self.verify(station, meter, &last.profile)?;
+        let (white, checked) = self.verify(rig, station, meter, placed, &last.profile)?;
         let (preset, brightness, gains) = settings(station);
         let record = Record {
             taken_at: now(),
@@ -1088,7 +1189,7 @@ fn settings(station: &mut Station) -> (Option<u16>, Option<u16>, Option<[u16; 3]
 mod tests {
     use super::*;
     use crate::fake::FakeRig;
-    use meridian_core::color::D65;
+    use meridian_core::color::{D50, D65};
     use std::sync::mpsc::channel;
     use std::thread::JoinHandle;
 
@@ -1309,6 +1410,66 @@ mod tests {
             });
             assert_eq!(places.collect::<Vec<_>>(), [None, Some(expected)], "{name}");
         }
+    }
+
+    /// The readings of one display's profile, as stored on Keep, and the whole run.
+    fn readings(name: &str, setup: impl Fn(&FakeRig)) -> (String, Run) {
+        let rig = FakeRig::two_displays();
+        setup(&rig);
+        let mut p = plan(&rig, Goal::Vivid, dirs(name));
+        p.displays.truncate(1);
+        let key = p.displays[0].key.clone();
+        let run = play(rig, p, Command::Keep, None);
+        assert_eq!(*run.result.as_ref().unwrap(), Ending::Kept);
+        let taken = store::history(&run.dirs.data, &key)[0].taken_at;
+        let ti3 = fs::read_to_string(run.dirs.data.join(&key).join(format!("{taken:012}.ti3"))).unwrap();
+        let data = ti3.split_once("BEGIN_DATA\n").unwrap().1.to_string();
+        (data, run)
+    }
+
+    #[test]
+    fn a_meter_that_slips_while_measuring_is_asked_for_and_nothing_bad_is_kept() {
+        let (clean, first) = readings("steady", |_| {});
+        assert_eq!(questions(&first), [("place", false)]);
+        // Some twenty patches into the profile's readings.
+        let (slipped, run) = readings("slips", |r| r.slip_meter_after(45));
+        assert_eq!(questions(&run), [("place", false), ("place", true)]);
+        let trouble = run.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Step {
+                    step: Step::Place {
+                        trouble: Some(Trouble::Moved)
+                    },
+                    ..
+                }
+            )
+        });
+        assert!(trouble);
+        // Bit for bit the same readings, so the same profile: no white and no bad patch in them.
+        assert_eq!(slipped, clean);
+        let patches = |run: &Run| {
+            let measured = |e: &&Event| {
+                matches!(
+                    e,
+                    Event::Step {
+                        step: Step::Measure { .. },
+                        ..
+                    }
+                )
+            };
+            run.events.iter().filter(measured).count()
+        };
+        let again = patches(&run) - patches(&first);
+        assert!(again > 0 && again <= 15, "{again} patches read again");
+    }
+
+    #[test]
+    fn white_counts_as_changed_past_what_a_meter_left_in_place_reads() {
+        let white = D65.at_luminance(100.0);
+        assert!(same_white(D65.at_luminance(104.0), white));
+        assert!(!same_white(D65.at_luminance(94.0), white));
+        assert!(!same_white(D50.at_luminance(100.0), white));
     }
 
     #[test]

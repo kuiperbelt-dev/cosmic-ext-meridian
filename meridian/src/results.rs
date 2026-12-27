@@ -25,6 +25,14 @@ pub struct Results {
 }
 
 impl Results {
+    /// The display's name, when the result is about one only.
+    pub fn only(&self) -> Option<&str> {
+        match self.shown.as_slice() {
+            [(name, _)] => Some(name),
+            _ => None,
+        }
+    }
+
     pub fn new(title: &'static str, shown: Vec<(String, Record)>, undecided: bool) -> Self {
         let triangles: Vec<_> = shown
             .iter()
@@ -49,23 +57,29 @@ impl Results {
 /// The row that stays in sight under the results.
 pub fn buttons(results: &Results) -> Element<'_, Message> {
     let answer = |command| Message::Command(command);
-    let mut row: Vec<Element<'_, Message>> = if results.undecided {
-        vec![
+    let row: Vec<Element<'_, Message>> = if results.undecided {
+        let mut row: Vec<Element<'_, Message>> = vec![
             widget::button::standard("Undo")
                 .on_press(answer(Command::Undo))
                 .into(),
             widget::space::horizontal().into(),
-            widget::button::suggested("Keep")
-                .on_press(answer(Command::Keep))
-                .into(),
-        ]
+        ];
+        let keep = answer(Command::Keep);
+        if results.shown.iter().any(|(_, r)| r.very_bad()) {
+            row.push(widget::button::standard("Keep anyway").on_press(keep).into());
+            let again = widget::button::suggested("Measure again");
+            row.push(again.on_press(Message::MeasureAgain).into());
+        } else {
+            row.push(widget::button::suggested("Keep").on_press(keep).into());
+        }
+        row
     } else {
         vec![
             widget::space::horizontal().into(),
             widget::button::suggested("Done").on_press(Message::Dismiss).into(),
         ]
     };
-    widget::row::with_children(std::mem::take(&mut row)).spacing(8).into()
+    widget::row::with_children(row).spacing(8).into()
 }
 
 pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {

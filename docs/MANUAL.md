@@ -107,6 +107,9 @@ dim display limits the others. It does not give them the same color range.
 With a Spyder 5, a run takes about 10 minutes per display. Meridian may measure a display again if a later one
 cannot get as bright.
 
+Meridian shows white again every few colors. If it no longer reads the same, the meter has moved: Meridian
+asks you to put it back and repeats only the colors since the last good white.
+
 To stop, press Esc or **Cancel**; the monitor's settings are put back. With more than one display, the colored
 screen does not take the keyboard, so you can keep working on another one. Click it first to use Esc there.
 

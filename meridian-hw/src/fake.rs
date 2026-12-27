@@ -32,6 +32,8 @@ struct Faults {
     unplugged: Cell<usize>,
     zero_tries: Cell<usize>,
     lose_next: Cell<bool>,
+    /// Readings until the meter slips off the display, where it stays until started again.
+    slips_in: Cell<Option<usize>>,
     covering: Cell<usize>,
     covered: Cell<usize>,
     /// By display index: the table it shows, or `None` where it cannot be read.
@@ -136,6 +138,12 @@ impl FakeRig {
         self.faults.lose_next.set(true);
     }
 
+    /// After this many readings the meter slips and sees next to nothing, until it is put
+    /// in place again.
+    pub fn slip_meter_after(&self, readings: usize) {
+        self.faults.slips_in.set(Some(readings));
+    }
+
     /// The meter asks this many times for its cap at every start. All but the last try fail.
     pub fn zero_tries(&self, tries: usize) {
         self.faults.zero_tries.set(tries);
@@ -237,6 +245,9 @@ impl Rig for FakeRig {
             self.faults.unplugged.set(self.faults.unplugged.get() - 1);
             anyhow::bail!("no meter");
         }
+        if self.faults.slips_in.get() == Some(0) {
+            self.faults.slips_in.set(None);
+        }
         for n in 0..self.faults.zero_tries.get() {
             ask(&Zeroing::Dark, n > 0)?;
         }
@@ -329,6 +340,11 @@ impl Meter for FakeMeter {
         match self.faults.readings_left.get() {
             Some(0) => return Err(MeterError::Failed("the meter was unplugged".into())),
             Some(n) => self.faults.readings_left.set(Some(n - 1)),
+            None => {}
+        }
+        match self.faults.slips_in.get() {
+            Some(0) => return Ok(Xyz::new(0.2, 0.2, 0.2)),
+            Some(n) => self.faults.slips_in.set(Some(n - 1)),
             None => {}
         }
         let (left, light) = self.faults.misplaced.get();
