@@ -40,6 +40,10 @@ struct Faults {
     covered: Cell<usize>,
     /// By display index: the table it shows, or `None` where it cannot be read.
     tables: RefCell<BTreeMap<usize, Option<Ramp>>>,
+    /// Readings taken, the change of white in all, and how many readings it is spread over.
+    drift: Cell<(usize, f64, usize)>,
+    /// Readings until white changes by this much at once, and stays changed.
+    jump: Cell<Option<(usize, f64)>>,
     /// After this many more patches, sets the shown display's brightness behind Meridian's back.
     bump: Cell<Option<(usize, u16)>>,
     /// After this many more patches, shows this table on this display from then on.
@@ -186,6 +190,16 @@ impl FakeRig {
     pub fn tint_after_scenes(&self, scenes: usize, index: usize, ramp: Ramp) {
         self.faults.tint_later.set(Some((scenes, index)));
         *self.faults.tint_table.borrow_mut() = ramp;
+    }
+
+    /// White changes by `by` in all, evenly over `over` readings.
+    pub fn drift(&self, by: f64, over: usize) {
+        self.faults.drift.set((0, by, over));
+    }
+
+    /// After this many readings every one is `by` brighter, or dimmer where `by` is negative.
+    pub fn change_white_after(&self, readings: usize, by: f64) {
+        self.faults.jump.set(Some((readings, by)));
     }
 
     /// Presses Enter on every patch screen.
@@ -371,6 +385,18 @@ impl Meter for FakeMeter {
             self.faults.misplaced.set((left - 1, light));
             return Ok(Xyz::new(light, light, light));
         }
-        self.meter.read()
+        let (taken, by, over) = self.faults.drift.get();
+        self.faults.drift.set((taken + 1, by, over));
+        let mut scale = match over {
+            0 => 1.0,
+            _ => 1.0 + by * (taken.min(over) as f64 / over as f64),
+        };
+        match self.faults.jump.get() {
+            Some((0, by)) => scale *= 1.0 + by,
+            Some((n, by)) => self.faults.jump.set(Some((n - 1, by))),
+            None => {}
+        }
+        let xyz = self.meter.read()?;
+        Ok(Xyz::new(xyz.x * scale, xyz.y * scale, xyz.z * scale))
     }
 }

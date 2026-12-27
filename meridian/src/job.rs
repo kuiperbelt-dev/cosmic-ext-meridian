@@ -71,6 +71,10 @@ fn rig(demo: bool, dirs: &Dirs, cancel: &Arc<AtomicBool>) -> Box<dyn Rig> {
         if std::env::var_os("MERIDIAN_DEMO_NO_RAMP").is_some() {
             fake.hide_ramp(0);
         }
+        // Every reading after this many is a fifth dimmer.
+        if let Some(after) = std::env::var("MERIDIAN_DEMO_DIM").ok().and_then(|n| n.parse().ok()) {
+            fake.change_white_after(after, -0.2);
+        }
         if std::env::var_os("MERIDIAN_DEMO_ZERO").is_some() {
             fake.zero_tries(2);
         }

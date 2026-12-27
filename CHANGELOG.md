@@ -15,7 +15,7 @@
 - A meter that does not answer is said to after 20 seconds, with what to try.
 - A laptop screen is only asked for its brightness, and a monitor adjusted by hand shows large words, bars and a Continue button on the colored screen.
 - A Spyder without its data file asks for it first, and a result measured without it says so.
-- A meter that moves during measuring is noticed: Meridian asks for it back and repeats only those colors.
+- A meter that moves during measuring is noticed: Meridian asks for it back and repeats only those colors. If the display itself has changed, it offers to measure that display again.
 - A very bad result offers Measure again first.
 - A finished calibration is kept until you answer: closing the window brings it back next time, Esc no longer undoes it, and Undo can be taken back.
 - Keep and Undo stay in sight, and every page opens at its top.

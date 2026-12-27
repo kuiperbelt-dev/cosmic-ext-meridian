@@ -156,6 +156,8 @@ pub enum Trouble {
     NoMeter,
     /// White no longer reads as it did, part way through measuring.
     Moved,
+    /// White still reads differently with the meter put back. `StartOver` takes it as it is.
+    Changed,
     /// The meter stopped answering part way through measuring.
     Lost,
 }
@@ -163,6 +165,21 @@ pub enum Trouble {
 /// Two readings of the same white, as near as a meter left in place takes them.
 fn same_white(a: Xyz, b: Xyz) -> bool {
     (a.y / b.y - 1.0).abs() <= 0.05 && a.chromaticity().delta_uv(b.chromaticity()) <= 0.006
+}
+
+/// A white this far from the one the display was adjusted to is no turn of a control made
+/// just before measuring: the meter is not where it was.
+fn near_white(a: Xyz, b: Xyz) -> bool {
+    (a.y / b.y - 1.0).abs() <= 0.3 && a.chromaticity().delta_uv(b.chromaticity()) <= 0.02
+}
+
+/// The meter in place on a covered display.
+struct Placed {
+    station: Station,
+    meter: Box<dyn Meter>,
+    white: Xyz,
+    /// The user answered `StartOver`.
+    over: bool,
 }
 
 /// Stands in while a display is uncovered and the meter is being put back.
@@ -236,6 +253,8 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Continue,
+    /// Answers `Trouble::Changed`: measure this display again from here.
+    StartOver,
     /// The monitor being adjusted by hand has no color controls.
     BrightnessOnly,
     Keep,
@@ -676,7 +695,12 @@ impl Session<'_> {
             self.queued = queue.len();
             let display = &self.plan.displays[index];
             let target = shared_target(self.plan.target, &capabilities).target;
-            let (mut station, mut meter, white) = self.place(rig, display, None)?;
+            let Placed {
+                mut station,
+                mut meter,
+                white,
+                ..
+            } = self.place(rig, display, None)?;
             self.before.entry(index).or_insert(white);
             if self.plan.kind == Kind::Check {
                 finished.push(self.check(index, rig, &mut station, &mut meter, white)?);
@@ -717,12 +741,8 @@ impl Session<'_> {
 
     /// Asks for the meter to be put on the display, and covers the display only once the user
     /// says it is there. Asks again when the meter cannot be found there.
-    fn place(
-        &mut self,
-        rig: &mut dyn Rig,
-        display: &DisplayPlan,
-        mut trouble: Option<Trouble>,
-    ) -> Result<(Station, Box<dyn Meter>, Xyz)> {
+    fn place(&mut self, rig: &mut dyn Rig, display: &DisplayPlan, mut trouble: Option<Trouble>) -> Result<Placed> {
+        let mut over = false;
         // A meter that has found its zero is kept, so it need not do that again.
         let mut zeroed = None;
         if self.plan.zero_first {
@@ -733,7 +753,7 @@ impl Session<'_> {
             }
         }
         loop {
-            self.wait_for_continue(Step::Place { trouble })?;
+            over |= self.wait_for_continue(Step::Place { trouble })? == Command::StartOver;
             self.step(Step::Starting)?;
             let (mut meter, keep) = match zeroed.take() {
                 Some(meter) => (meter, true),
@@ -752,7 +772,14 @@ impl Session<'_> {
             };
             let mut station = rig.open(display)?;
             match self.find_meter(&mut station, &mut meter) {
-                Ok(Some(white)) => return Ok((station, meter, white)),
+                Ok(Some(white)) => {
+                    return Ok(Placed {
+                        station,
+                        meter,
+                        white,
+                        over,
+                    });
+                }
                 Ok(None) => {
                     trouble = Some(Trouble::NotSeen);
                     zeroed = keep.then_some(meter);
@@ -775,7 +802,7 @@ impl Session<'_> {
             let how = how.clone();
             let ready = self.wait_for_continue(Step::Zero { how, failed });
             ready
-                .and_then(|()| self.step(Step::Starting))
+                .and_then(|_| self.step(Step::Starting))
                 .map(|_| ())
                 .map_err(|e| MeterError::Failed(e.to_string()))
         });
@@ -783,13 +810,21 @@ impl Session<'_> {
         Ok(started.ok().map(|meter| (meter, zeroed)))
     }
 
-    fn wait_for_continue(&mut self, step: Step) -> Result<()> {
+    /// The answer: `Continue`, or `StartOver` where the question offers it.
+    fn wait_for_continue(&mut self, step: Step) -> Result<Command> {
+        let offered = matches!(
+            step,
+            Step::Place {
+                trouble: Some(Trouble::Changed)
+            }
+        );
         // A press from before the question is not an answer to it.
         while self.ch.commands.try_recv().is_ok() {}
         self.step(step)?;
         loop {
             match self.ch.commands.recv_timeout(Duration::from_millis(100)) {
-                Ok(Command::Continue) => return Ok(()),
+                Ok(Command::Continue) => return Ok(Command::Continue),
+                Ok(Command::StartOver) if offered => return Ok(Command::StartOver),
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => bail!("the window closed"),
             }
@@ -947,10 +982,13 @@ impl Session<'_> {
         }
     }
 
+    /// Reads the patches, and white after every few of them. When white has changed since
+    /// the last good one, the display is uncovered and the meter asked for again, and only
+    /// the patches since then are read anew. `white` is the last good one; with `anew` it is
+    /// first read as the display now stands. The whites are not among the samples returned.
+    /// `None` when the user took a changed white as it is: every reading from before it is
+    /// to be dropped.
     #[allow(clippy::too_many_arguments)]
-    /// Reads the patches, and white after every few of them. When white has changed, the
-    /// display is uncovered and the meter asked for again, and only the patches since the
-    /// last good white are read anew. The whites are not among the samples returned.
     fn measure(
         &mut self,
         rig: &mut dyn Rig,
@@ -958,18 +996,22 @@ impl Session<'_> {
         meter: &mut Box<dyn Meter>,
         patches: &[[u8; 3]],
         title: &str,
-        white: Xyz,
+        white: &mut Xyz,
+        mut anew: bool,
         step: impl Fn(usize, usize, [u8; 3]) -> Step,
-    ) -> Result<Vec<Sample>> {
+    ) -> Result<Option<Vec<Sample>>> {
         self.guard(station)?;
         let total = patches.len();
         let mut samples = Vec::with_capacity(total);
-        while samples.len() < total {
+        // The meter was put back since the last block that was good.
+        let mut tried = false;
+        while anew || samples.len() < total {
             let good = samples.len();
+            let size = if anew { 0 } else { WHITE_EVERY };
             let block = (|| -> Result<(Vec<Sample>, Xyz)> {
                 let mut read = Vec::new();
-                let mut last = Scene::default();
-                for (done, &rgb) in patches.iter().enumerate().skip(good).take(WHITE_EVERY) {
+                let mut last = self.scene([255; 3], title, "Esc stops");
+                for (done, &rgb) in patches.iter().enumerate().skip(good).take(size) {
                     let progress = self.step(step(done, total, rgb))?;
                     let mut scene = self.scene(rgb, title, "Esc stops");
                     scene.progress = Some(progress);
@@ -983,10 +1025,18 @@ impl Session<'_> {
                 Ok((read, meter.read()?))
             })();
             let trouble = match block {
-                Ok((read, now)) if same_white(now, white) => {
-                    samples.extend(read);
+                Ok((_, now)) if anew && near_white(now, *white) => {
+                    (*white, anew) = (now, false);
                     continue;
                 }
+                Ok((read, now)) if !anew && same_white(now, *white) => {
+                    samples.extend(read);
+                    // Slow drift never adds up to a jump.
+                    (*white, tried) = (now, false);
+                    continue;
+                }
+                // It was put back once already and white still does not hold.
+                Ok(_) if tried => Trouble::Changed,
                 Ok(_) => Trouble::Moved,
                 Err(e) if e.is::<MeterError>() => {
                     self.check_cancel()?;
@@ -997,20 +1047,24 @@ impl Session<'_> {
             };
             // A changed brightness or a tint is named as what it is.
             self.guard(station)?;
-            self.place_again(rig, station, meter, trouble, white)?;
+            if self.place_again(rig, station, meter, trouble, white)? {
+                return Ok(None);
+            }
+            tried = true;
         }
-        Ok(samples)
+        Ok(Some(samples))
     }
 
-    /// Uncovers the display and asks for the meter until white reads as it did.
+    /// Uncovers the display and asks for the meter until white reads as it did, or until the
+    /// user takes what it reads now, which then becomes `white` and returns true.
     fn place_again(
         &mut self,
         rig: &mut dyn Rig,
         station: &mut Station,
         meter: &mut Box<dyn Meter>,
         mut trouble: Trouble,
-        white: Xyz,
-    ) -> Result<()> {
+        white: &mut Xyz,
+    ) -> Result<bool> {
         drop(std::mem::replace(
             station,
             Station {
@@ -1021,12 +1075,12 @@ impl Session<'_> {
         drop(std::mem::replace(meter, Box::new(Away)));
         let display = &self.plan.displays[self.current];
         loop {
-            let (again, ready, now) = self.place(rig, display, Some(trouble))?;
-            if same_white(now, white) {
-                (*station, *meter) = (again, ready);
-                return Ok(());
+            let placed = self.place(rig, display, Some(trouble))?;
+            if placed.over || same_white(placed.white, *white) {
+                (*station, *meter, *white) = (placed.station, placed.meter, placed.white);
+                return Ok(placed.over);
             }
-            trouble = Trouble::Moved;
+            trouble = Trouble::Changed;
         }
     }
 
@@ -1048,30 +1102,33 @@ impl Session<'_> {
         fs::create_dir_all(&dir)?;
         let patches = argyll::patches(&dir, self.plan.patches, &self.ch.cancel)?;
         let total = patches.len();
-        let samples = self.measure(
-            rig,
-            station,
-            meter,
-            &patches,
-            "Measuring",
-            white,
-            |done, total, patch| Step::Measure { done, total, patch },
-        )?;
+        // The white of the adjustment can be from before the user's last turn of a control.
+        let (mut white, mut anew) = (white, true);
+        let (samples, taken_at, profile, checked) = loop {
+            let step = |done, total, patch| Step::Measure { done, total, patch };
+            let samples = self.measure(rig, station, meter, &patches, "Measuring", &mut white, anew, step)?;
+            anew = false;
+            let Some(samples) = samples else { continue };
 
-        self.step(Step::Profile)?;
-        let kind = match self.plan.goal {
-            Goal::Vivid | Goal::Accurate => ProfileKind::Matrix,
-            Goal::Photo | Goal::Print => ProfileKind::Table,
+            self.step(Step::Profile)?;
+            let kind = match self.plan.goal {
+                Goal::Vivid | Goal::Accurate => ProfileKind::Matrix,
+                Goal::Photo | Goal::Print => ProfileKind::Table,
+            };
+            let taken_at = now();
+            let title = profile_title(&display.name, taken_at, TimeZone::system());
+            let profile = argyll::profile(&dir, &samples, kind, &title, &self.ch.cancel)?;
+            // A white taken anew here means the patches are read again too.
+            if let Some((_, checked)) = self.verify(rig, station, meter, &mut white, &profile)? {
+                break (samples, taken_at, profile, checked);
+            }
         };
-        let taken_at = now();
-        let title = profile_title(&display.name, taken_at, TimeZone::system());
-        let profile = argyll::profile(&dir, &samples, kind, &title, &self.ch.cancel)?;
+        self.reached.insert(display.key.clone(), white);
         let installed = self
             .plan
             .dirs
             .profiles
             .join(format!("meridian-{}-{taken_at}.icc", display.key));
-        let (_, checked) = self.verify(rig, station, meter, white, &profile)?;
 
         let (preset, brightness, gains) = settings(station);
         let others = self.plan.displays.iter().filter(|d| d.key != display.key);
@@ -1109,9 +1166,9 @@ impl Session<'_> {
         rig: &mut dyn Rig,
         station: &mut Station,
         meter: &mut Box<dyn Meter>,
-        white: Xyz,
+        white: &mut Xyz,
         profile: &Path,
-    ) -> Result<(Xyz, Vec<Checked>)> {
+    ) -> Result<Option<(Xyz, Vec<Checked>)>> {
         let predicted = argyll::predict(profile, &CHECK_PATCHES)?;
         let measured = self.measure(
             rig,
@@ -1120,9 +1177,10 @@ impl Session<'_> {
             &CHECK_PATCHES,
             "Checking",
             white,
+            false,
             |done, total, patch| Step::Verify { done, total, patch },
         )?;
-        Ok((measured[0].xyz, compare(&measured, &predicted)))
+        Ok(measured.map(|m| (m[0].xyz, compare(&m, &predicted))))
     }
 
     /// Measures the display against the profile and target of its last calibration.
@@ -1140,7 +1198,12 @@ impl Session<'_> {
         let last = store::calibration_for(&history, state.as_ref())
             .context("this display has not been calibrated yet")?
             .clone();
-        let (white, checked) = self.verify(rig, station, meter, placed, &last.profile)?;
+        let mut good = placed;
+        let (white, checked) = loop {
+            if let Some(done) = self.verify(rig, station, meter, &mut good, &last.profile)? {
+                break done;
+            }
+        };
         let (preset, brightness, gains) = settings(station);
         let record = Record {
             taken_at: now(),
@@ -1202,7 +1265,8 @@ impl Session<'_> {
                     unfinished::set_undone(data, true)?;
                     return Ok(Ending::Undone);
                 }
-                Ok(Command::Continue | Command::BrightnessOnly) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Command::Continue | Command::BrightnessOnly | Command::StartOver)
+                | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => bail!("the window closed"),
             }
             // After the answer, so that Keep counts even if the window closes right away.
@@ -1322,6 +1386,147 @@ mod tests {
             }
             seen
         })
+    }
+
+    /// Runs one display's plan for a user who puts the meter back whenever asked, measures
+    /// the display again when that is offered, and gives up after `limit` questions.
+    fn patient(mut rig: FakeRig, plan: Plan, limit: usize) -> Run {
+        let (events, inbox) = channel();
+        let (answers, commands) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        rig.cancel_after_scenes(None, cancel.clone());
+        let ch = Channels {
+            events,
+            commands,
+            cancel: cancel.clone(),
+        };
+        let user = std::thread::spawn(move || {
+            let (mut seen, mut asked) = (Vec::new(), 0);
+            for event in inbox {
+                match &event {
+                    Event::Step {
+                        step: Step::Place { trouble },
+                        ..
+                    } => {
+                        asked += 1;
+                        if asked > limit {
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                        let _ = answers.send(match trouble {
+                            Some(Trouble::Changed) => Command::StartOver,
+                            _ => Command::Continue,
+                        });
+                    }
+                    Event::Step {
+                        step: Step::Guide { .. },
+                        ..
+                    } => drop(answers.send(Command::Continue)),
+                    Event::Review(_) => drop(answers.send(Command::Keep)),
+                    Event::Step { .. } | Event::Notice(_) => {}
+                }
+                seen.push(event);
+            }
+            seen
+        });
+        let result = run(&plan, &mut rig, &ch);
+        drop(ch);
+        Run {
+            result,
+            events: user.join().unwrap(),
+            dirs: plan.dirs,
+            rig,
+        }
+    }
+
+    fn troubles(run: &Run) -> Vec<Option<Trouble>> {
+        let of = |e: &Event| match e {
+            Event::Step {
+                step: Step::Place { trouble },
+                ..
+            } => Some(*trouble),
+            _ => None,
+        };
+        run.events.iter().filter_map(of).collect()
+    }
+
+    fn one_display(rig: &FakeRig, name: &str) -> Plan {
+        let mut p = plan(rig, Goal::Vivid, dirs(name));
+        p.displays.truncate(1);
+        p.patches = 90;
+        p
+    }
+
+    /// The luminance of every patch of the kept profile, with white at 100, and the white's in
+    /// cd/m².
+    fn patch_light(run: &Run, key: &str) -> (Vec<f64>, f64) {
+        let taken = store::history(&run.dirs.data, key)[0].taken_at;
+        let ti3 = fs::read_to_string(run.dirs.data.join(key).join(format!("{taken:012}.ti3"))).unwrap();
+        let white = ti3.split_once("LUMINANCE_XYZ_CDM2 \"").unwrap().1;
+        let white = white.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let column = ti3.split_once("BEGIN_DATA_FORMAT\n").unwrap().1.lines().next().unwrap();
+        let column = column.split_whitespace().position(|c| c == "XYZ_Y").unwrap();
+        let data = ti3.split_once("BEGIN_DATA\n").unwrap().1;
+        let rows = data.lines().take_while(|l| !l.starts_with("END_DATA"));
+        let patches = rows.map(|l| l.split_whitespace().nth(column).unwrap().parse().unwrap());
+        (patches.collect(), white)
+    }
+
+    #[test]
+    fn white_that_drifts_slowly_does_not_stop_a_run() {
+        for (name, by) in [("drift-down", -0.08), ("drift-up", 0.08)] {
+            let rig = FakeRig::two_displays();
+            let p = one_display(&rig, name);
+            rig.drift(by, 90);
+            let run = patient(rig, p, 6);
+            assert_eq!(*run.result.as_ref().unwrap(), Ending::Kept, "{name}");
+            assert_eq!(troubles(&run), [None], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_last_turn_of_the_brightness_before_continue_is_no_moved_meter() {
+        for (name, to) in [("turned-down", 65), ("turned-up", 85)] {
+            let rig = FakeRig::two_displays();
+            rig.remove_control(0);
+            // Between the last reading of the guide and the first of the patches.
+            rig.change_brightness_after_scenes(4, to);
+            rig.confirm_on_screen();
+            let p = one_display(&rig, name);
+            let run = patient(rig, p, 6);
+            assert_eq!(*run.result.as_ref().unwrap(), Ending::Kept, "{name}");
+            assert_eq!(troubles(&run), [None], "{name}");
+        }
+    }
+
+    #[test]
+    fn white_that_stays_changed_is_measured_again_from_the_start_and_never_mixed() {
+        let steady = FakeRig::two_displays();
+        let p = one_display(&steady, "unchanged");
+        let key = p.displays[0].key.clone();
+        let steady = patient(steady, p, 6);
+        let (want, lit) = patch_light(&steady, &key);
+        // Among the profile's patches, and among the check's.
+        for (name, after) in [("jump-profile", 45), ("jump-check", 115)] {
+            let rig = FakeRig::two_displays();
+            let p = one_display(&rig, name);
+            rig.change_white_after(after, -0.2);
+            let run = patient(rig, p, 6);
+            assert_eq!(*run.result.as_ref().unwrap(), Ending::Kept, "{name}");
+            assert_eq!(
+                troubles(&run),
+                [None, Some(Trouble::Moved), Some(Trouble::Changed)],
+                "{name}"
+            );
+            let (got, dimmed) = patch_light(&run, &key);
+            assert!((dimmed - lit * 0.8).abs() < 0.01, "{name}: {dimmed} against {lit}");
+            assert_eq!(got.len(), want.len(), "{name}");
+            for (got, want) in got.iter().zip(&want) {
+                assert!((got - want).abs() < 0.01, "{name}: {got} against {want}");
+            }
+            let record = &store::history(&run.dirs.data, &key)[0];
+            let was = store::history(&steady.dirs.data, &key)[0].white.y;
+            assert!((record.white.y - was * 0.8).abs() < 0.01, "{name}");
+        }
     }
 
     /// Runs a plan, answering the review with `answer`.
@@ -1455,7 +1660,7 @@ mod tests {
             ("dark", |r| r.misplace_meter_for(2, 0.4), Trouble::NotSeen),
             // On the other display, which keeps its light whatever this one shows.
             ("lit", |r| r.misplace_meter_for(6, 100.0), Trouble::NotSeen),
-            ("unplugged", |r| r.unplug_meter_for(1), Trouble::NoMeter),
+            ("no-meter", |r| r.unplug_meter_for(1), Trouble::NoMeter),
         ];
         for (name, setup, expected) in cases {
             let rig = FakeRig::two_displays();

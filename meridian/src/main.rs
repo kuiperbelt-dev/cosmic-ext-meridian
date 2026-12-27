@@ -616,6 +616,7 @@ impl App {
         let name = self.working_on.get(display)?.sized_name();
         match trouble {
             Some(Trouble::Moved | Trouble::Lost) => Some(format!("Put the meter back on the {name}")),
+            Some(Trouble::Changed) => Some(format!("White has changed on the {name}")),
             _ if display > 0 => Some(format!("Move the meter to the {name}")),
             _ => None,
         }
@@ -934,7 +935,7 @@ impl App {
                             self.page = Page::Home;
                             return self.tell(Toast::Undone);
                         }
-                        Command::Continue | Command::BrightnessOnly => {}
+                        Command::Continue | Command::StartOver | Command::BrightnessOnly => {}
                     }
                 }
                 if let Some(job) = &self.job {
@@ -945,7 +946,7 @@ impl App {
                     Command::Undo => self.page = Page::Ending("Putting your settings back"),
                     Command::BrightnessOnly => {}
                     // The question about the meter is answered, so its button goes.
-                    Command::Continue => {
+                    Command::Continue | Command::StartOver => {
                         if let Page::Running { step, .. } = &mut self.page
                             && matches!(step, Step::Place { .. } | Step::Zero { .. })
                         {
@@ -2195,7 +2196,7 @@ impl App {
         }
         let mut parts = vec![self.desk(on.map(|d| d.key.as_str()), screen)];
         if let Step::Place { trouble } = step {
-            let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost));
+            let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost | Trouble::Changed));
             let back = if again { "back on" } else { "on" };
             parts.push(
                 widget::text::title3(format!("Put the meter {back} the {name}"))
@@ -2207,7 +2208,10 @@ impl App {
                     "The meter did not see this display. Check that it is on this one, facing the glass."
                 }
                 Trouble::NoMeter => "The meter did not answer. Check that it is plugged in.",
-                Trouble::Moved => "The meter moved. Put it back near the middle, then continue.",
+                Trouble::Moved => "White has changed: the meter moved, or the display did.",
+                Trouble::Changed => {
+                    "White is still different with the meter back. Try again, or measure this display again."
+                }
                 Trouble::Lost => "The meter was disconnected. Plug it in, put it back, then continue.",
             });
             parts.extend(wrong.map(|w| widget::warning(w).into()));
@@ -2220,19 +2224,19 @@ impl App {
                     words::about_minutes(self.run_time)
                 )));
             }
-            let start = widget::button::suggested(if again {
-                "Continue"
-            } else {
-                "The meter is in place. Start"
+            let changed = *trouble == Some(Trouble::Changed);
+            let start = widget::button::suggested(match (changed, again) {
+                (true, _) => "Try again",
+                (false, true) => "Continue",
+                (false, false) => "The meter is in place. Start",
             });
-            parts.push(
-                widget::row::with_children(vec![
-                    widget::button::standard("Cancel").on_press(Message::Cancel).into(),
-                    start.on_press(Message::Command(Command::Continue)).into(),
-                ])
-                .spacing(8)
-                .into(),
-            );
+            let mut row = vec![widget::button::standard("Cancel").on_press(Message::Cancel).into()];
+            if changed {
+                let over = widget::button::standard("Measure this display again");
+                row.push(over.on_press(Message::Command(Command::StartOver)).into());
+            }
+            row.push(start.on_press(Message::Command(Command::Continue)).into());
+            parts.push(widget::row::with_children(row).spacing(8).into());
             return run_page(parts);
         }
         if self.working_on.len() > 1 {
