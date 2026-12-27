@@ -31,7 +31,21 @@ pub struct Display {
 
 impl Display {
     pub fn name(&self) -> String {
-        self.id.name.clone().unwrap_or_else(|| self.key.clone())
+        shown_name(&self.connector, &self.id)
+    }
+}
+
+/// A laptop's own screen, by the kind of connector it is on.
+pub fn built_in(connector: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|kind| connector.starts_with(kind))
+}
+
+/// What a person calls the display. A laptop panel's own name is a part number.
+fn shown_name(connector: &str, id: &DisplayId) -> String {
+    match &id.name {
+        _ if built_in(connector) => "Built-in display".into(),
+        Some(name) => name.clone(),
+        None => format!("Display ({})", id.make),
     }
 }
 
@@ -267,6 +281,20 @@ mod tests {
     fn displays_with_the_same_identity_get_different_keys() {
         let keys = unique_keys(&[("A", "DP-1"), ("B", "DP-2"), ("A", "DP-3")]);
         assert_eq!(keys, ["A-DP-1", "B", "A-DP-3"]);
+    }
+
+    #[test]
+    fn a_display_is_never_called_by_a_code() {
+        let id = |name: Option<&str>| DisplayId {
+            make: "BOE".into(),
+            product: 0x0929,
+            serial: "0".into(),
+            name: name.map(String::from),
+        };
+        assert_eq!(shown_name("eDP-1", &id(Some("NV140FHM"))), "Built-in display");
+        assert_eq!(shown_name("LVDS-1", &id(None)), "Built-in display");
+        assert_eq!(shown_name("DP-2", &id(Some("DELL TEST"))), "DELL TEST");
+        assert_eq!(shown_name("HDMI-A-1", &id(None)), "Display (BOE)");
     }
 
     #[test]

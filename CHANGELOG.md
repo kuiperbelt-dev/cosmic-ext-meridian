@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A laptop screen is called "Built-in display", and a display without a name is named for its maker, not by a code.
 - A wide-gamut display starts with the meter's Backlight type for it, not White LED.
 - When a monitor's sRGB mode keeps two whites apart, the result says so and offers Vivid for next time.
 - While displays are to match, one that needs it can be calibrated alone, to what the other one reached.
