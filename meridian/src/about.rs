@@ -18,7 +18,10 @@ pub fn info() -> About {
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later")
         .links([
             ("Source code", REPOSITORY.to_string()),
-            ("Support", format!("{REPOSITORY}/issues")),
+            (
+                "Send feedback",
+                concat!("https://kuiperbelt.dev/feedback/#meridian-", env!("CARGO_PKG_VERSION")).to_string(),
+            ),
         ])
 }
 

@@ -45,6 +45,7 @@
         <ul>
           <li>In a wide window, About opens beside the page</li>
           <li>About is a row at the end of the page</li>
+          <li>About has a link to send feedback</li>
         </ul>
       </description>
     </release>

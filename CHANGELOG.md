@@ -6,6 +6,7 @@
 - About is a row at the end of the page.
 - About says "Source code".
 - A wide window shows the page a little wider.
+- About has a link to send feedback.
 
 ## 0.1.3 (2026-12-25)
 
