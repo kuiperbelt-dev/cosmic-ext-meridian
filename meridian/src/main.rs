@@ -34,7 +34,6 @@ use cosmic::{ApplicationExt as _, Element, theme};
 use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
 use meridian_core::goal::{Gamut, Goal};
-use meridian_hw::awake;
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
 use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
@@ -279,7 +278,7 @@ struct App {
     switching: bool,
     /// When the meter was last asked for, and whether the answer is still to come.
     asked_for_meter: Option<(Instant, bool)>,
-    /// Since when the displays have been on, as far as is known.
+    /// When the warm-up page was opened.
     warm_since: Instant,
     expert: bool,
     help: bool,
@@ -577,18 +576,11 @@ impl App {
         ask_for_meter()
     }
 
-    fn start_when_warm(&mut self, plan: Plan) {
-        if !self.demo
-            && let Some(awake) = awake::awake_for()
-            && let Some(since) = Instant::now().checked_sub(awake)
-        {
-            self.warm_since = since;
-        }
-        if self.warm_up_left().is_zero() {
-            self.start(plan);
-        } else {
-            self.page = Page::WarmUp(plan);
-        }
+    /// Nothing tells reliably since when the displays have been on, so the user is asked
+    /// before every run.
+    fn ask_about_warm_up(&mut self, plan: Plan) {
+        self.warm_since = Instant::now();
+        self.page = Page::WarmUp(plan);
     }
 
     fn warm_up_left(&self) -> Duration {
@@ -872,12 +864,12 @@ impl App {
             }
             Message::Calibrate(only) => {
                 if let Some(plan) = self.plan(Kind::Calibration, only) {
-                    self.start_when_warm(plan);
+                    self.ask_about_warm_up(plan);
                 }
             }
             Message::Check(index) => {
                 if let Some(plan) = self.plan(Kind::Check, Some(index)) {
-                    self.start_when_warm(plan);
+                    self.ask_about_warm_up(plan);
                 }
             }
             Message::Results(index) => {
@@ -2136,16 +2128,14 @@ impl App {
         let left = self.warm_up_left();
         let ready = left.is_zero();
         let seconds = left.as_secs();
-        let start = if ready {
-            widget::button::suggested("Continue")
+        let start = widget::button::suggested(if ready {
+            "Continue"
         } else {
-            widget::button::standard("Start now")
-        };
+            "They have been on for a while"
+        });
         centered(vec![
             widget::text::title2("Let your displays warm up").into(),
-            centered_text(
-                "Colors shift for the first 15 minutes after a display turns on. If yours have been on for a while, start now.",
-            ),
+            centered_text("Colors shift for the first 15 minutes after a display turns on."),
             widget::text::title1(format!("{}:{:02}", seconds / 60, seconds % 60)).into(),
             centered_text(self.time_after_warm_up()),
             bar(1.0 - left.as_secs_f32() / WARM_UP.as_secs_f32()),
@@ -2451,6 +2441,18 @@ mod tests {
         let (mut app, _temp) = waiting("again");
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1));
+    }
+
+    #[test]
+    fn a_window_left_open_does_not_count_as_warm_displays() {
+        for message in [Message::Calibrate(None), Message::Check(0)] {
+            let (mut app, _temp) = app(&format!("warm-{}", matches!(message, Message::Check(0))));
+            let _ = app.update(Message::Displays(job::find_displays(true)));
+            app.warm_since = Instant::now() - 2 * WARM_UP;
+            let _ = app.update(message);
+            assert!(matches!(app.page, Page::WarmUp(_)));
+            assert!(app.warm_up_left() > WARM_UP - Duration::from_secs(5));
+        }
     }
 
     #[test]
