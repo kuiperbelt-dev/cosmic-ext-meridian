@@ -73,6 +73,9 @@ pub struct Record {
     /// Aimed at what looked the same to the user, not at the same readings.
     #[serde(default)]
     pub as_seen: bool,
+    /// The meter had no display data from its maker, so what it calls white may be off.
+    #[serde(default)]
+    pub generic_meter: bool,
 }
 
 impl Record {
@@ -257,6 +260,7 @@ pub(crate) fn sample(taken_at: u64, kind: Kind) -> Record {
         patches: 90,
         matched_with: vec![],
         as_seen: false,
+        generic_meter: false,
     }
 }
 

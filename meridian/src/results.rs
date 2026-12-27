@@ -124,6 +124,9 @@ fn display_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a
     let mut section = ui::section()
         .title(name)
         .add(widget::container(widget::row::with_children(whites).spacing(32)).center_x(Length::Fill));
+    if r.generic_meter {
+        section = section.add(widget::text::body("Measured without Spyder data. White may be off."));
+    }
     if let Some(why) = words::why_off(r) {
         section = section.add(widget::text::body(why));
     }

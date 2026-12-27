@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A Spyder without its data file asks for it first, and a result measured without it says so.
 - A meter that moves during measuring is noticed: Meridian asks for it back and repeats only those colors.
 - A very bad result offers Measure again first.
 - A finished calibration is kept until you answer: closing the window brings it back next time, Esc no longer undoes it, and Undo can be taken back.

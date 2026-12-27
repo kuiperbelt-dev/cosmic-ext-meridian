@@ -87,7 +87,7 @@ dim display limits the others. It does not give them the same color range.
 ## Calibrating with a colorimeter
 
 1. Plug in the meter. The line beside the button says when it is connected.
-2. For a Spyder 4 or 5, press **Import Spyder data…** if it is shown, and choose the installer file that came
+2. For a Spyder 4 or 5, press **Choose file…** if it is shown, and choose the installer file that came
    with the meter. You do this once.
 3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button.
 4. **Let your displays warm up.** The count is 15 minutes from when Meridian opened. If the displays have been

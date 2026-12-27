@@ -124,6 +124,8 @@ pub struct Plan {
     pub patches: usize,
     /// The meter finds its zero at every start, so that comes before it is put in place.
     pub zero_first: bool,
+    /// The meter has no display data from its maker.
+    pub generic_meter: bool,
     pub dirs: Dirs,
 }
 
@@ -1036,6 +1038,7 @@ impl Session<'_> {
             patches: total,
             // An sRGB mode keeps its own white, so there only the brightness followed.
             as_seen: preset != Some(SRGB_PRESET) && self.looks_alike(&display.key, target).is_some(),
+            generic_meter: self.plan.generic_meter,
             matched_with: if self.plan.matching {
                 others.map(|d| d.name.clone()).collect()
             } else {
@@ -1097,6 +1100,7 @@ impl Session<'_> {
             brightness,
             gains,
             meter_type: display.meter_type.clone(),
+            generic_meter: self.plan.generic_meter,
             patches: CHECK_PATCHES.len(),
             ..last
         };
@@ -1225,6 +1229,7 @@ mod tests {
             displays: rig.displays(),
             patches: 60,
             zero_first: false,
+            generic_meter: false,
             dirs,
         }
     }
@@ -1752,6 +1757,19 @@ mod tests {
         assert!((panel.with(|m| m.white().y) - 120.0).abs() < 3.0);
         // The second display has no sRGB mode, so its gains do the work.
         assert_ne!(run.rig.panel(1).with(|m| m.preset), SRGB_PRESET);
+    }
+
+    #[test]
+    fn a_result_says_when_the_meter_had_no_display_data() {
+        for generic in [false, true] {
+            let rig = FakeRig::two_displays();
+            let mut p = plan(&rig, Goal::Vivid, dirs(&format!("generic-{generic}")));
+            p.generic_meter = generic;
+            let key = p.displays[0].key.clone();
+            let run = play(rig, p, Command::Keep, None);
+            run.result.as_ref().unwrap();
+            assert_eq!(store::history(&run.dirs.data, &key)[0].generic_meter, generic);
+        }
     }
 
     #[test]

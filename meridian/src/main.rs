@@ -392,6 +392,7 @@ impl App {
             displays,
             patches: self.settings.patches(),
             zero_first: self.meter.as_ref().is_some_and(MeterInfo::zeroes_first),
+            generic_meter: self.meter.as_ref().is_some_and(MeterInfo::needs_import),
             dirs: self.dirs.clone()?,
         })
     }
@@ -1576,7 +1577,12 @@ impl App {
                 buttons.push(check.on_press_maybe(ready.then_some(Message::Check(i))).into());
             }
             if !together && self.displays.len() > 1 {
-                let calibrate = widget::button::suggested("Calibrate…");
+                // The missing file is the one main thing while it is missing.
+                let calibrate = if self.needs_import() {
+                    widget::button::standard("Calibrate…")
+                } else {
+                    widget::button::suggested("Calibrate…")
+                };
                 buttons.push(
                     calibrate
                         .on_press_maybe(ready.then_some(Message::Calibrate(Some(i))))
@@ -1721,32 +1727,45 @@ impl App {
         toast.into()
     }
 
+    fn needs_import(&self) -> bool {
+        self.meter.as_ref().is_some_and(MeterInfo::needs_import)
+    }
+
     fn calibrate_row(&self) -> Element<'_, Message> {
         let blocked = self.blocked();
+        let needs_import = self.needs_import();
         let meter = match (&self.meter, blocked) {
             (_, Some(why)) => why.to_string(),
+            (Some(_), None) if needs_import => {
+                "Your Spyder needs a file from its installer to measure accurately".into()
+            }
             (Some(m), None) => format!("{} is connected", m.name),
             (None, None) => String::new(),
         };
         let mut row: Vec<Element<'_, Message>> = vec![widget::text::body(meter).width(Length::Fill).into()];
-        if self.meter.as_ref().is_some_and(MeterInfo::needs_import) {
-            row.push(
-                widget::button::standard("Import Spyder data…")
-                    .on_press(Message::ImportData)
-                    .into(),
-            );
-        }
         let together = self.settings.matching || self.displays.len() == 1;
         if together {
             let label = match self.displays.len() {
+                _ if needs_import => "Calibrate without it…",
                 0 | 1 => "Calibrate…",
                 2 => "Calibrate both displays…",
                 _ => "Calibrate all displays…",
             };
-            let start = widget::button::suggested(label);
+            let start = if needs_import {
+                widget::button::standard(label)
+            } else {
+                widget::button::suggested(label)
+            };
             row.push(
                 start
                     .on_press_maybe(blocked.is_none().then_some(Message::Calibrate(None)))
+                    .into(),
+            );
+        }
+        if needs_import {
+            row.push(
+                widget::button::suggested("Choose file…")
+                    .on_press(Message::ImportData)
                     .into(),
             );
         }

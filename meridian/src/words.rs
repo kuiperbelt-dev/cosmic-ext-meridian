@@ -310,6 +310,7 @@ pub(crate) mod tests {
             patches: 90,
             matched_with: vec![],
             as_seen: false,
+            generic_meter: false,
         }
     }
 

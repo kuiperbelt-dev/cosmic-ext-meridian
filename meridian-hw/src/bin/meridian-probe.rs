@@ -372,6 +372,7 @@ fn main() -> Result<()> {
                 displays,
                 patches,
                 zero_first: false,
+                generic_meter: false,
                 dirs: Dirs::standard().context("no home directory")?,
             };
             calibrate(plan, keep, cancel)?;
