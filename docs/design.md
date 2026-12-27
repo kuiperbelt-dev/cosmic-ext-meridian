@@ -313,7 +313,7 @@ Two decisions for that seam, not yet built:
 
 - The entry does not live under Meridian's own app id, so that Night Light and a
   compositor can read it without depending on Meridian. Planned id
-  `io.github.cosmic_ext.DisplayCalibration`, key `outputs`, value `{ profile, load_curves }`
+  `dev.kuiperbelt.DisplayCalibration`, key `outputs`, value `{ profile, load_curves }`
   per output, with the EDID id in the same form as `$XDG_DATA_HOME/meridian/<edid-id>/`.
   It is written only when a profile with curves is kept.
 - Meridian never writes the gamma table. If curves are needed before phase 2, they go
