@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- Without a meter the window says what one is, links to the ones that work, and grays out the goals.
 - A meter unplugged while measuring is asked for again, and measuring goes on from there. Meter errors are in plain words.
 - Each display names the goal it was calibrated for, and what calibrating would change it to.
 - After Keep, a message offers to show the profile. A result has Show in Files, Copy path and Remove profile.

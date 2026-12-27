@@ -310,7 +310,7 @@ A Flatpak keeps the first three and the restore folder under `~/.var/app/io.gith
 
 **"ArgyllCMS is not installed. Meridian needs it to measure."** Install the `argyll` package.
 
-**"Connect your colorimeter to begin."** Plug the meter into USB. Only [USB meters](#meters) are found.
+**"Needs a colorimeter, a small sensor you put on the screen."** Plug the meter into USB. Only [USB meters](#meters) are found.
 
 **"Getting the meter ready…" does not go away.** ArgyllCMS cannot open the meter. Plug it in again, close other
 programs that use it, and check that ArgyllCMS's udev rules are installed.

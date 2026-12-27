@@ -49,6 +49,8 @@ use settings::{PATCH_COUNTS, Settings, WHITES};
 
 const APP_NAME: &str = "Meridian";
 const WARM_UP: Duration = Duration::from_secs(15 * 60);
+const METERS: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/MANUAL.md#meters");
+
 /// What to say about a run that stopped on an error.
 fn failure(e: &anyhow::Error) -> String {
     let meter = e.is::<MeterError>() || matches!(e.downcast_ref(), Some(AdjustError::Meter(_)));
@@ -1553,7 +1555,7 @@ impl App {
             return Some("No display was found.");
         }
         if !self.meter_plugged {
-            return Some("Connect your colorimeter to begin.");
+            return Some("Needs a colorimeter, a small sensor you put on the screen.");
         }
         if self.meter.is_none() {
             return Some(if self.plugged_at.elapsed() < METER_PATIENCE {
@@ -1649,7 +1651,11 @@ impl App {
             .zip(words::GOALS)
             .enumerate()
             .map(|(i, (goal, name))| -> Element<'_, Message> {
-                let picture = widget::svg(art::goal(*goal)).width(Length::Fill);
+                // With no meter there is nothing a goal could be chosen for.
+                let usable = self.meter_plugged;
+                let picture = widget::svg(art::goal(*goal))
+                    .opacity(if usable { 1.0 } else { 0.4 })
+                    .width(Length::Fill);
                 let chosen = *goal == s.goal;
                 let label = if chosen {
                     widget::text::heading(name)
@@ -1660,7 +1666,7 @@ impl App {
                 let card = widget::button::custom_image_button(picture, None)
                     .class(art::card_style(chosen))
                     .selected(chosen)
-                    .on_press(Message::Goal(i))
+                    .on_press_maybe(usable.then_some(Message::Goal(i)))
                     .width(Length::Fill);
                 widget::column::with_children(vec![card.into(), label.into()])
                     .spacing(6)
@@ -1927,6 +1933,10 @@ impl App {
                     .on_press_maybe(blocked.is_none().then_some(Message::Calibrate(None)))
                     .into(),
             );
+        }
+        if !self.meter_plugged {
+            let which = widget::button::link("Which ones work").on_press(Message::OpenLink(METERS.into()));
+            row.push(which.into());
         }
         if needs_import {
             row.push(
