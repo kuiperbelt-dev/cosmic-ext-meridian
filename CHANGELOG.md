@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- A display is marked calibrated only when its white and brightness came out right, and the result says why when not.
 - In a wide window, About opens beside the page.
 - About is a row at the end of the page.
 - About says "Source code".

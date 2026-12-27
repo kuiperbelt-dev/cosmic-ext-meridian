@@ -4,7 +4,6 @@ use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::image::Handle;
 use cosmic::widget::{self, settings as ui};
 use cosmic::{Element, theme};
-use meridian_core::goal::Gamut;
 use meridian_hw::session::Command;
 use meridian_hw::store::{Kind, Record};
 
@@ -73,12 +72,12 @@ pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
         page.push(range_section(ranges, results));
     }
     let shown = results.shown.iter();
-    page.extend(shown.map(|(name, r)| display_section(name, r, results.undecided, expert)));
+    page.extend(shown.map(|(name, r)| display_section(name, r, expert)));
     ui::view_column(page).spacing(theme::spacing().space_m).into()
 }
 
 /// One display's white, brightness and checked colors.
-fn display_section<'a>(name: &'a str, r: &'a Record, undecided: bool, expert: bool) -> Element<'a, Message> {
+fn display_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a, Message> {
     let look = |label: &'static str, white| {
         widget::column::with_children(vec![
             widget::text::caption(label).into(),
@@ -102,12 +101,7 @@ fn display_section<'a>(name: &'a str, r: &'a Record, undecided: bool, expert: bo
     let mut section = ui::section()
         .title(name)
         .add(widget::container(widget::row::with_children(whites).spacing(32)).center_x(Length::Fill));
-    if undecided && !r.white_on_target() {
-        let why = if r.target.gamut == Gamut::Srgb {
-            "The monitor's sRGB mode sets its own white, so it stays slightly off"
-        } else {
-            "White is as close as this monitor gets"
-        };
+    if let Some(why) = words::why_off(r) {
         section = section.add(widget::text::body(why));
     }
     let level = format!("{:.0} cd/m², aimed for {:.0}", r.white.y, r.target.luminance);

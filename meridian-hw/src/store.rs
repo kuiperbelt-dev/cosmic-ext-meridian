@@ -81,6 +81,22 @@ impl Record {
         self.delta_uv <= 0.004
     }
 
+    /// Brightness is within a tenth of what was aimed for.
+    pub fn brightness_on_target(&self) -> bool {
+        (self.white.y / self.target.luminance - 1.0).abs() <= 0.1
+    }
+
+    /// The monitor was put in its sRGB mode, which sets its own white.
+    pub fn srgb_mode(&self) -> bool {
+        self.preset == Some(SRGB_PRESET) && self.target.gamut == Gamut::Srgb
+    }
+
+    /// The white is as calibrated as it can be called: on target, or slightly off in a mode
+    /// that fixes it.
+    pub fn white_set(&self) -> bool {
+        self.white_on_target() || (self.srgb_mode() && self.delta_uv <= 0.010)
+    }
+
     /// Whether a monitor set like this is in the color mode that was measured.
     pub fn in_mode(&self, state: &PanelState) -> bool {
         match self.preset {

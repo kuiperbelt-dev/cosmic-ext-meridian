@@ -66,6 +66,37 @@ pub struct Standing<'a> {
     pub setup: Option<&'a str>,
 }
 
+/// What a calibration left off target, or `None` when white and brightness are both set.
+pub fn left_off(r: &Record) -> Option<&'static str> {
+    match (r.white_set(), r.brightness_on_target()) {
+        (true, true) => None,
+        (false, true) => Some("White is still off"),
+        (true, false) => Some("Brightness is still off"),
+        (false, false) => Some("White and brightness are still off"),
+    }
+}
+
+/// Why a result is not where it was aimed, where there is something to say.
+pub fn why_off(r: &Record) -> Option<String> {
+    let white = (!r.white_on_target()).then(|| tint(r.white, &r.target)).flatten();
+    // Without settings of its own, Meridian wrote nothing to this monitor.
+    if r.preset.is_none() && (white.is_some() || !r.brightness_on_target()) {
+        let mut said = "This display can't be adjusted from the computer.".to_string();
+        if let Some(tint) = white {
+            said += &format!(" White is still {tint}. Apps that use the profile correct it.");
+        }
+        return Some(said);
+    }
+    white?;
+    Some(if !r.srgb_mode() {
+        "White is as close as this monitor gets".into()
+    } else if r.delta_uv <= 0.010 {
+        "The monitor's sRGB mode sets its own white, so it stays slightly off".into()
+    } else {
+        "The monitor's sRGB mode sets its own white, so it stays off".into()
+    })
+}
+
 /// The state of a display, from its history (oldest first), its last match by eye and how it
 /// is set. True when it was measured and can be relied on.
 pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> (bool, String) {
@@ -95,7 +126,9 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
         };
         return (false, text);
     };
-    let calibrated = format!("Calibrated {}", age(now.saturating_sub(calibration.taken_at)));
+    let off = left_off(calibration);
+    let done = if off.is_none() { "Calibrated" } else { "Profile made" };
+    let calibrated = format!("{done} {}", age(now.saturating_sub(calibration.taken_at)));
     if let Some(state) = is.state.filter(|_| !stands) {
         if !calibration.in_mode(state) {
             return (
@@ -104,7 +137,8 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
             );
         }
         if let Some(setup) = is.setup {
-            return (setup != BEFORE, format!("{calibrated}, now set to “{setup}”"));
+            let good = setup != BEFORE && off.is_none();
+            return (good, format!("{calibrated}, now set to “{setup}”"));
         }
         if by_eye.is_none() {
             return (
@@ -121,11 +155,16 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
     let mut checks = history.iter().rev().filter(|r| r.kind == Kind::Check);
     if let Some(check) = checks.find(|r| r.taken_at >= calibration.taken_at && same(r)) {
         let checked = age(now.saturating_sub(check.taken_at));
-        return if holds(check, calibration) {
+        return if let Some(off) = off.filter(|_| holds(check, calibration)) {
+            (false, format!("{calibrated}. {off}"))
+        } else if holds(check, calibration) {
             (true, format!("{calibrated}, still accurate when checked {checked}"))
         } else {
             (false, format!("Drifted when checked {checked}. Calibrate it again."))
         };
+    }
+    if let Some(off) = off {
+        return (false, format!("{calibrated}. {off}"));
     }
     match calibration.matched_with.as_slice() {
         [] => (true, calibrated),
@@ -319,12 +358,59 @@ mod tests {
     }
 
     #[test]
+    fn only_a_display_on_target_is_called_calibrated() {
+        let green = |r: Record, delta_uv| Record {
+            white: Chromaticity { x: 0.3110, y: 0.3418 }.at_luminance(r.white.y),
+            delta_uv,
+            ..r
+        };
+        let good = record(0, Kind::Calibration);
+        let bright = Record {
+            white: D65.at_luminance(249.0),
+            ..good.clone()
+        };
+        let srgb = Record {
+            preset: Some(SRGB_PRESET),
+            ..good.clone()
+        };
+        let cases = [
+            (good.clone(), true, "Calibrated 1 minute ago"),
+            (bright.clone(), false, "Profile made 1 minute ago. Brightness is still off"),
+            (green(good.clone(), 0.012), false, "Profile made 1 minute ago. White is still off"),
+            (
+                green(bright, 0.012),
+                false,
+                "Profile made 1 minute ago. White and brightness are still off",
+            ),
+            // A monitor's sRGB mode sets its own white, a little beside the target.
+            (green(srgb.clone(), 0.0087), true, "Calibrated 1 minute ago"),
+            (green(srgb.clone(), 0.012), false, "Profile made 1 minute ago. White is still off"),
+            (green(good.clone(), 0.0087), false, "Profile made 1 minute ago. White is still off"),
+        ];
+        for (r, calibrated, text) in cases {
+            let told = status(std::slice::from_ref(&r), None, Standing::default(), 60);
+            assert_eq!(told, (calibrated, text.to_string()), "{:?}", r.white);
+        }
+        let why = |r: &Record| why_off(r).unwrap_or_default();
+        let fixed = why(&green(good.clone(), 0.012));
+        assert!(fixed.contains("can't be adjusted") && fixed.contains("White is still green"), "{fixed}");
+        assert!(why(&green(srgb, 0.0087)).contains("sRGB mode"));
+        let gains = Record {
+            preset: Some(0x0C),
+            ..green(good.clone(), 0.0087)
+        };
+        assert_eq!(why(&gains), "White is as close as this monitor gets");
+        assert_eq!(why_off(&good), None);
+    }
+
+    #[test]
     fn a_monitor_that_was_changed_is_not_called_calibrated() {
         let calibration = Record {
             preset: Some(0x0C),
             brightness: Some(48),
             gains: Some([97, 91, 100]),
             target: Goal::Vivid.target(),
+            white: D65.at_luminance(160.0),
             ..record(0, Kind::Calibration)
         };
         let older = Record {

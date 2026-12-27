@@ -1450,8 +1450,15 @@ impl App {
                     .control(start.on_press_maybe(idle.then_some(Message::ByEye))),
             );
         }
-        let desktop = ui::item::builder("Colors on the whole desktop")
-            .description("White and brightness apply everywhere. The color profile applies in apps that use one.");
+        let all_set = self.displays.iter().all(|d| {
+            let calibration = store::calibration_for(&d.history, self.states.get(&d.plan.key));
+            calibration.is_none_or(|c| words::left_off(c).is_none())
+        });
+        let desktop = ui::item::builder("Colors on the whole desktop").description(if all_set {
+            "White and brightness apply everywhere. The color profile applies in apps that use one."
+        } else {
+            "The color profile applies in apps that use one."
+        });
         let help = widget::button::icon(widget::icon::from_name("dialog-information-symbolic")).on_press(Message::Help);
         section = section.add(desktop.control(help));
         if self.help {
