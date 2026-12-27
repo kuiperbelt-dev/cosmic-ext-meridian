@@ -84,6 +84,14 @@ fn rig(demo: bool, dirs: &Dirs, cancel: &Arc<AtomicBool>) -> Box<dyn Rig> {
     Box::new(demo)
 }
 
+#[cfg(test)]
+impl Job {
+    /// A run that does nothing but end like this.
+    pub fn ended(result: Result<Ending>) -> Self {
+        Self::spawn(move |_, _, _| result)
+    }
+}
+
 impl<E: Send + 'static, C: Send + 'static> Job<E, C> {
     fn spawn(work: impl FnOnce(Sender<E>, Receiver<C>, Arc<AtomicBool>) -> Result<Ending> + Send + 'static) -> Self {
         let (sender, events) = channel();

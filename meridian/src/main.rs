@@ -760,6 +760,8 @@ impl App {
         };
         self.job = None;
         self.reload_history();
+        // Only for the run that just ended, however it ended.
+        let again = self.again.take();
         match result {
             Ok(Ending::Canceled) if self.by_hand => {
                 self.notice = Some("Stopped. What you changed on the monitor yourself may still be changed.".into());
@@ -775,7 +777,7 @@ impl App {
             Ok(Ending::Undone) => {
                 self.page = Page::Home;
                 self.look_for_left_changed();
-                return match self.again.take() {
+                return match again {
                     Some(only) => self.handle(Message::Calibrate(only)),
                     None => self.tell(Toast::Undone),
                 };
@@ -2523,6 +2525,17 @@ mod tests {
         app.page = Page::Results(Results::new("Calibration finished", shown, true));
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1 && plan.displays[0].key == second));
+    }
+
+    #[test]
+    fn measure_again_is_forgotten_when_the_settings_could_not_be_put_back() {
+        let (mut app, _temp) = app("again-failed");
+        app.again = Some(None);
+        app.job = Some(Job::ended(Err(anyhow::anyhow!("still has changed settings"))));
+        while app.job.is_some() {
+            let _ = app.follow_job();
+        }
+        assert_eq!(app.again, None);
     }
 
     #[test]
