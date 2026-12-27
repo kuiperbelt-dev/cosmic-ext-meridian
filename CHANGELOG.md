@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- Match by eye no longer asks which display looks right when only one can be adjusted, and is grayed out when none can.
 - A meter that does not answer is said to after 20 seconds, with what to try.
 - A laptop screen is only asked for its brightness, and a monitor adjusted by hand shows large words, bars and a Continue button on the colored screen.
 - A Spyder without its data file asks for it first, and a result measured without it says so.

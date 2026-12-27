@@ -239,6 +239,7 @@ struct App {
     wl_outputs: Vec<(WlOutput, String)>,
     /// How the monitors were set when last read.
     states: States,
+    states_read: bool,
     /// They may be set differently by now.
     stale: bool,
     /// The connected displays were matched by eye in a way a calibration can follow.
@@ -541,6 +542,11 @@ impl App {
             .map(|(output, _)| output.clone())
     }
 
+    /// The monitor's settings can be changed from the computer.
+    fn adjustable(&self, key: &str) -> bool {
+        !self.states_read || self.states.contains_key(key)
+    }
+
     fn compare(&mut self, beside: usize) {
         let Some(dirs) = self.dirs.clone() else { return };
         let mut moving = self.plans();
@@ -548,6 +554,7 @@ impl App {
             return;
         }
         let beside = moving.remove(beside);
+        moving.retain(|d| self.adjustable(&d.key));
         self.notice = None;
         let plan = meridian_hw::eye::Plan {
             displays: moving.clone(),
@@ -830,7 +837,13 @@ impl App {
                     return compare.lost(&output);
                 }
             }
-            Message::ByEye => self.page = Page::ChooseByEye,
+            Message::ByEye => {
+                // One that cannot be moved has to be the one that looks right.
+                match self.displays.iter().position(|d| !self.adjustable(&d.plan.key)) {
+                    Some(fixed) => self.compare(fixed),
+                    None => self.page = Page::ChooseByEye,
+                }
+            }
             Message::Beside(index) => self.compare(index),
             Message::Eye(press) => {
                 if let Page::Comparing(compare) = &mut self.page {
@@ -945,7 +958,10 @@ impl App {
                 }
             }
             Message::Focused => self.stale = true,
-            Message::States(states) => self.states = states,
+            Message::States(states) => {
+                self.states = states;
+                self.states_read = true;
+            }
             Message::SetupName(name) => self.setup_name = name,
             Message::SaveSetup => {
                 let name = self.setup_name.trim().to_string();
@@ -1138,6 +1154,7 @@ impl cosmic::Application for App {
             outputs: monitor::connected(),
             wl_outputs: Vec::new(),
             states: States::new(),
+            states_read: false,
             stale: false,
             seen_alike: false,
             setups: Vec::new(),
@@ -1614,11 +1631,17 @@ impl App {
         }
         if self.displays.len() > 1 {
             let start = widget::button::standard("Match by eye…");
-            let idle = self.busy().is_none();
+            let any = self.displays.iter().any(|d| self.adjustable(&d.plan.key));
+            let ready = any && self.busy().is_none();
+            let start = if any { start } else { grayed(start) };
             section = section.add(
                 ui::item::builder("Still look different, or no meter?")
-                    .description("Adjust one display until it looks like the other.")
-                    .control(start.on_press_maybe(idle.then_some(Message::ByEye))),
+                    .description(if any {
+                        "Adjust one display until it looks like the other."
+                    } else {
+                        "These displays can't be adjusted from the computer. Turn on DDC/CI in the monitor's menu."
+                    })
+                    .control(start.on_press_maybe(ready.then_some(Message::ByEye))),
             );
         }
         let all_set = self.displays.iter().all(|d| {
@@ -2231,6 +2254,25 @@ mod tests {
         assert_eq!(app.blocked(), Some("Getting the meter ready…"));
         app.plugged_at = Instant::now() - METER_PATIENCE;
         assert!(app.blocked().is_some_and(|why| why.starts_with("The meter does not answer")));
+    }
+
+    #[test]
+    fn match_by_eye_asks_only_when_either_display_could_be_moved() {
+        let state = PanelState {
+            preset: 0x0C,
+            brightness: 50,
+            contrast: 75,
+            gains: [100; 3],
+        };
+        for (adjustable, asks) in [(&["SIM-WIDE", "SIM-STANDARD"][..], true), (&["SIM-WIDE"][..], false)] {
+            let (mut app, _temp) = app(&format!("eye-{}", adjustable.len()));
+            let _ = app.update(Message::Displays(job::find_displays(true)));
+            let states = adjustable.iter().map(|k| (k.to_string(), state)).collect();
+            let _ = app.update(Message::States(states));
+            let _ = app.update(Message::ByEye);
+            assert_eq!(matches!(app.page, Page::ChooseByEye), asks, "{adjustable:?}");
+            assert_eq!(matches!(app.page, Page::Comparing(_)), !asks, "{adjustable:?}");
+        }
     }
 
     #[test]
