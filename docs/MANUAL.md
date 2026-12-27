@@ -126,12 +126,14 @@ A laptop's own screen is only asked for its brightness: use the brightness keys 
 
 ![The result for two displays](screenshots/review.png)
 
+- At the top, each display's white **Before** and **After**, with what became of white and brightness.
 - **Side by side** (two matched displays): whether the brightness and the whites match.
-- **Color range**: the triangles are what each display can show. The dashed one is sRGB.
-- **White before** and **White after**: the two squares show the tint.
-- **Brightness**: what was measured and what was aimed for.
 - **Colors**: each square is one test color, the wanted one on the left and the measured one on the right. A
   visible seam means that color is off. The accuracy line applies to apps that use the profile.
+- **Color range**: the triangles are what each display can show. The dashed one is sRGB.
+
+A check shows the white **At calibration** and **Now**, and offers **Calibrate again** if the display has
+drifted.
 
 **Keep** installs the profile and leaves the monitor as it is now. **Undo** puts the monitor back, and **Bring
 back** in the message that follows shows the result again. Closing the window also puts the monitor back, and

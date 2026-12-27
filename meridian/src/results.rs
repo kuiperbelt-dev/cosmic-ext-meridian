@@ -54,16 +54,19 @@ impl Results {
     }
 }
 
+/// A check that found the display changed since its calibration.
+fn drifted(r: &Record) -> bool {
+    r.kind == Kind::Check && r.before.is_some_and(|then| !words::agrees(r, then))
+}
+
 /// The row that stays in sight under the results.
 pub fn buttons(results: &Results) -> Element<'_, Message> {
     let answer = |command| Message::Command(command);
-    let row: Vec<Element<'_, Message>> = if results.undecided {
-        let mut row: Vec<Element<'_, Message>> = vec![
-            widget::button::standard("Undo")
-                .on_press(answer(Command::Undo))
-                .into(),
-            widget::space::horizontal().into(),
-        ];
+    let mut row: Vec<Element<'_, Message>> = Vec::new();
+    if results.undecided {
+        let undo = widget::button::standard("Undo").on_press(answer(Command::Undo));
+        row.push(undo.into());
+        row.push(widget::space::horizontal().into());
         let keep = answer(Command::Keep);
         if results.shown.iter().any(|(_, r)| r.very_bad()) {
             row.push(widget::button::standard("Keep anyway").on_press(keep).into());
@@ -72,66 +75,97 @@ pub fn buttons(results: &Results) -> Element<'_, Message> {
         } else {
             row.push(widget::button::suggested("Keep").on_press(keep).into());
         }
-        row
     } else {
-        vec![
-            widget::space::horizontal().into(),
-            widget::button::suggested("Done").on_press(Message::Dismiss).into(),
-        ]
-    };
+        row.push(widget::space::horizontal().into());
+        if results.shown.iter().any(|(_, r)| drifted(r)) {
+            row.push(widget::button::standard("Done").on_press(Message::Dismiss).into());
+            let again = widget::button::suggested("Calibrate again");
+            row.push(again.on_press(Message::CalibrateAgain).into());
+        } else {
+            row.push(widget::button::suggested("Done").on_press(Message::Dismiss).into());
+        }
+    }
     widget::row::with_children(row).spacing(8).into()
 }
 
 pub fn view(results: &Results, expert: bool) -> Element<'_, Message> {
-    let mut page: Vec<Element<'_, Message>> = vec![widget::text::title3(results.title).into()];
+    // A check of one display answers in its title.
+    let title = match results.shown.as_slice() {
+        [(_, r)] if r.kind == Kind::Check && !results.undecided => {
+            if drifted(r) {
+                "This display has drifted"
+            } else {
+                "Still accurate"
+            }
+        }
+        _ => results.title,
+    };
+    let mut page: Vec<Element<'_, Message>> = vec![widget::text::title3(title).into()];
     page.extend(results.note.map(|n| widget::text::body(n).into()));
+    // The answer first: each display in a few words, before and after beside them.
+    let mut answers = ui::section();
+    for (name, r) in &results.shown {
+        answers = answers.add(answer_row(name, r));
+    }
     if let [(_, a), (_, b)] = results.shown.as_slice()
         && !a.matched_with.is_empty()
     {
         let side_by_side = ui::item::builder("Side by side").description(words::match_words(a, b));
-        page.push(ui::section().add(side_by_side.control(widget::Space::new())).into());
+        answers = answers.add(side_by_side.control(widget::Space::new()));
     }
+    page.push(answers.into());
+    let shown = results.shown.iter();
+    page.extend(shown.map(|(name, r)| colors_section(name, r, expert)));
     if let Some(ranges) = &results.ranges {
         page.push(range_section(ranges, results));
     }
-    let shown = results.shown.iter();
-    page.extend(shown.map(|(name, r)| display_section(name, r, expert)));
     ui::view_column(page).spacing(theme::spacing().space_m).into()
 }
 
-/// One display's white, brightness and checked colors.
-fn display_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a, Message> {
-    let look = |label: &'static str, white| {
+/// One display's white before and after, beside what that means.
+fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
+    let check = r.kind == Kind::Check;
+    let look = |label: &'static str, white| -> Element<'a, Message> {
         widget::column::with_children(vec![
             widget::text::caption(label).into(),
             swatch(words::swatch(white, &r.target)),
-            widget::text::caption(words::white_words(white, &r.target)).into(),
         ])
         .spacing(4)
         .align_x(Alignment::Center)
         .into()
     };
-    let mut whites: Vec<Element<'_, Message>> = Vec::new();
+    let mut whites: Vec<Element<'a, Message>> = Vec::new();
     if let Some(before) = r.before {
-        whites.push(look("White before", before));
+        whites.push(look(if check { "At calibration" } else { "Before" }, before));
     }
-    let after = if r.kind == Kind::Check {
-        "White now"
-    } else {
-        "White after"
-    };
-    whites.push(look(after, r.white));
-    let mut section = ui::section()
-        .title(name)
-        .add(widget::container(widget::row::with_children(whites).spacing(32)).center_x(Length::Fill));
-    if r.generic_meter {
-        section = section.add(widget::text::body("Measured without Spyder data. White may be off."));
-    }
+    whites.push(look(if check { "Now" } else { "After" }, r.white));
+    let mut told = vec![widget::text::heading(name).into()];
+    let mut say = |text: String| told.push(widget::text::body(text).into());
+    say(words::white_told(r));
+    say(words::brightness_told(r));
     if let Some(why) = words::why_off(r) {
-        section = section.add(widget::text::body(why));
+        say(why);
     }
-    let level = format!("{:.0} cd/m², aimed for {:.0}", r.white.y, r.target.luminance);
-    section = section.add(ui::item("Brightness", widget::text::body(level)));
+    if r.generic_meter {
+        say("Measured without Spyder data. White may be off.".into());
+    }
+    if !r.accuracy.is_good() {
+        say("Some colors are still visibly off.".into());
+    }
+    widget::row::with_children(vec![
+        widget::row::with_children(whites).spacing(8).into(),
+        widget::column::with_children(told)
+            .spacing(4)
+            .width(Length::Fill)
+            .into(),
+    ])
+    .spacing(16)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The colors that were checked on one display.
+fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a, Message> {
     let accuracy = if r.accuracy.is_good() {
         "Colors are accurate in apps that use the profile"
     } else {
@@ -162,7 +196,8 @@ fn display_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a
             .into(),
         );
     }
-    section
+    ui::section()
+        .title(name)
         .add(widget::column::with_children(colors).spacing(10).width(Length::Fill))
         .into()
 }

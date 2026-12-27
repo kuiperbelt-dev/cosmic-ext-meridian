@@ -1124,7 +1124,8 @@ impl Session<'_> {
             taken_at: now(),
             kind: Kind::Check,
             white,
-            before: None,
+            // For a check, the white there was at the calibration.
+            before: Some(last.white),
             delta_uv: white.chromaticity().delta_uv(last.target.white),
             accuracy: accuracy(&checked),
             checked,
@@ -1830,7 +1831,13 @@ mod tests {
                 Xyz::new(b.x * 0.7, b.y * 0.7, b.z * 0.7)
             }
         });
+        let calibrated = store::history(&same.dirs.data, "SIM-WIDE");
         let drifted = play(rig, again, Command::Keep, None);
+        // The check carries the white of the calibration, to be shown beside its own.
+        match drifted.events.last() {
+            Some(Event::Review(r)) => assert_eq!(r[0].1.before, calibrated.first().map(|c| c.white)),
+            other => panic!("{other:?}"),
+        }
         assert!(verdict(&drifted).1 > 0.01, "{:?}", verdict(&drifted));
     }
 

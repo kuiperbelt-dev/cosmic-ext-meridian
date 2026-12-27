@@ -170,6 +170,8 @@ enum Message {
     BringBack,
     /// Puts the settings back and calibrates the displays of the result again.
     MeasureAgain,
+    /// Calibrates what a check found drifted.
+    CalibrateAgain,
     /// A result left from an earlier run was installed, or not.
     KeptLater(Result<(), String>),
     FocusDialog,
@@ -794,6 +796,17 @@ impl App {
                 } else {
                     return self.handle(Message::Calibrate(only));
                 }
+            }
+            Message::CalibrateAgain => {
+                let Page::Results(results) = &self.page else {
+                    return Task::none();
+                };
+                // Matched displays are calibrated together.
+                let only = results
+                    .only()
+                    .and_then(|name| self.displays.iter().position(|d| d.plan.name == name))
+                    .filter(|_| !self.settings.matching || self.displays.len() == 1);
+                return self.handle(Message::Calibrate(only));
             }
             Message::Command(command) => {
                 // A result whose run has ended is answered here.

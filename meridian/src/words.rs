@@ -78,23 +78,48 @@ pub fn left_off(r: &Record) -> Option<&'static str> {
 
 /// Why a result is not where it was aimed, where there is something to say.
 pub fn why_off(r: &Record) -> Option<String> {
-    let white = (!r.white_on_target()).then(|| tint(r.white, &r.target)).flatten();
+    let white = !r.white_on_target() && tint(r.white, &r.target).is_some();
+    if !white && r.brightness_on_target() {
+        return None;
+    }
     // Without settings of its own, Meridian wrote nothing to this monitor.
-    if r.preset.is_none() && (white.is_some() || !r.brightness_on_target()) {
+    if r.preset.is_none() {
         let mut said = "This display can't be adjusted from the computer.".to_string();
-        if let Some(tint) = white {
-            said += &format!(" White is still {tint}. Apps that use the profile correct it.");
+        if white {
+            said += " Apps that use the profile correct its white.";
         }
         return Some(said);
     }
-    white?;
-    Some(if !r.srgb_mode() {
-        "White is as close as this monitor gets".into()
-    } else if r.delta_uv <= 0.010 {
-        "The monitor's sRGB mode sets its own white, so it stays slightly off".into()
-    } else {
-        "The monitor's sRGB mode sets its own white, so it stays off".into()
+    white.then(|| {
+        if r.srgb_mode() {
+            "The monitor's sRGB mode sets its own white.".into()
+        } else {
+            "This is as close as this monitor gets.".into()
+        }
     })
+}
+
+/// What became of the white, beside what it was before.
+pub fn white_told(r: &Record) -> String {
+    let now = tint(r.white, &r.target);
+    let was = r.before.and_then(|b| tint(b, &r.target));
+    match (now, was) {
+        (None, Some(was)) => format!("White is neutral now. It was {was}."),
+        (None, None) => "White is neutral.".into(),
+        (Some(_), _) => {
+            let words = white_words(r.white, &r.target).to_lowercase();
+            format!("White is still {words}.")
+        }
+    }
+}
+
+pub fn brightness_told(r: &Record) -> String {
+    let side = match () {
+        () if r.brightness_on_target() => return "Brightness as aimed for.".into(),
+        () if r.white.y > r.target.luminance => "Brighter",
+        () => "Dimmer",
+    };
+    format!("{side} than aimed for: {:.0} cd/m², not {:.0}.", r.white.y, r.target.luminance)
 }
 
 /// The state of a display, from its history (oldest first), its last match by eye and how it
@@ -177,8 +202,13 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
 
 /// Whether a later check still agrees with the calibration it checked.
 pub fn holds(check: &Record, calibration: &Record) -> bool {
-    let moved = check.white_point().delta_uv(calibration.white_point());
-    let dimmer = (check.white.y / calibration.white.y - 1.0).abs();
+    agrees(check, calibration.white)
+}
+
+/// Whether a check still reads the white there was at calibration, with accurate colors.
+pub fn agrees(check: &Record, then: Xyz) -> bool {
+    let moved = check.white_point().delta_uv(then.chromaticity());
+    let dimmer = (check.white.y / then.y - 1.0).abs();
     check.accuracy.is_good() && moved <= 0.004 && dimmer <= 0.1
 }
 
@@ -394,14 +424,38 @@ pub(crate) mod tests {
         }
         let why = |r: &Record| why_off(r).unwrap_or_default();
         let fixed = why(&green(good.clone(), 0.012));
-        assert!(fixed.contains("can't be adjusted") && fixed.contains("White is still green"), "{fixed}");
+        assert!(fixed.contains("can't be adjusted") && fixed.contains("correct its white"), "{fixed}");
         assert!(why(&green(srgb, 0.0087)).contains("sRGB mode"));
         let gains = Record {
             preset: Some(0x0C),
             ..green(good.clone(), 0.0087)
         };
-        assert_eq!(why(&gains), "White is as close as this monitor gets");
+        assert_eq!(why(&gains), "This is as close as this monitor gets.");
         assert_eq!(why_off(&good), None);
+    }
+
+    #[test]
+    fn white_and_brightness_are_told_in_a_sentence() {
+        let green = Chromaticity { x: 0.3099, y: 0.3474 };
+        let fixed = Record {
+            before: Some(green.at_luminance(250.0)),
+            ..record(0, Kind::Calibration)
+        };
+        assert_eq!(white_told(&fixed), "White is neutral now. It was green.");
+        assert_eq!(brightness_told(&fixed), "Brightness as aimed for.");
+        let unchanged = Record {
+            white: green.at_luminance(249.0),
+            delta_uv: 0.012,
+            ..fixed
+        };
+        assert_eq!(white_told(&unchanged), "White is still clearly green.");
+        assert_eq!(brightness_told(&unchanged), "Brighter than aimed for: 249 cd/m², not 120.");
+        let check = Record {
+            white: D65.at_luminance(90.0),
+            ..record(1, Kind::Check)
+        };
+        assert!(!agrees(&check, D65.at_luminance(120.0)));
+        assert!(agrees(&check, D65.at_luminance(92.0)));
     }
 
     #[test]

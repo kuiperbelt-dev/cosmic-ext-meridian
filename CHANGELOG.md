@@ -2,6 +2,8 @@
 
 ## 0.1.4 (not released yet)
 
+- A result starts with each display's white before and after and what that means; the color diagram is below.
+- A check says "Still accurate" or "This display has drifted", with the white then and now.
 - Match by eye no longer asks which display looks right when only one can be adjusted, and is grayed out when none can.
 - A meter that does not answer is said to after 20 seconds, with what to try.
 - A laptop screen is only asked for its brightness, and a monitor adjusted by hand shows large words, bars and a Continue button on the colored screen.
