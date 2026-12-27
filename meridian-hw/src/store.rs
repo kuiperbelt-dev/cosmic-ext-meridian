@@ -139,9 +139,21 @@ fn removed_list(data: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Copies a file so that the new name never holds part of it.
+pub(crate) fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let partial = to.with_extension("partial");
+    let copied = fs::copy(from, &partial)
+        .and_then(|_| fs::File::open(&partial)?.sync_all())
+        .and_then(|()| fs::rename(&partial, to));
+    if copied.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    copied
+}
+
 fn moved(from: &Path, to: &Path) -> io::Result<()> {
     // The two folders can be on different disks.
-    fs::copy(from, to)?;
+    copy_whole(from, to)?;
     fs::remove_file(from)
 }
 
@@ -363,6 +375,25 @@ mod tests {
         forget_removed_profiles(&data).unwrap();
         restore_profiles(&data).unwrap();
         assert!(!a.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_put_back_whole_leaves_the_one_there() {
+        let dir = std::env::temp_dir().join(format!("meridian-partial-{}", std::process::id()));
+        let (data, icc) = (dir.join("data"), dir.join("icc"));
+        fs::create_dir_all(&icc).unwrap();
+        let profile = icc.join("a.icc");
+        fs::write(&profile, "old").unwrap();
+        remove_profiles(&data, std::slice::from_ref(&profile)).unwrap();
+        fs::write(&profile, "good").unwrap();
+        // Opens like a file and fails at the first read, as a copy on a full disk fails.
+        let kept = data.join("removed-profiles/a.icc");
+        fs::remove_file(&kept).unwrap();
+        std::os::unix::fs::symlink("/proc/self/mem", &kept).unwrap();
+        assert!(restore_profiles(&data).is_err());
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "good");
+        assert_eq!(fs::read_dir(&icc).unwrap().count(), 1, "no half of a copy stays");
         fs::remove_dir_all(dir).unwrap();
     }
 

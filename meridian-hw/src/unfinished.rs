@@ -149,16 +149,12 @@ fn install_all(data: &Path, unfinished: &Unfinished, added: &mut Vec<PathBuf>) -
     Ok(())
 }
 
-/// Copies a file so that the new name never holds part of it.
+/// Installs one file, and notes it in `added`.
 fn copy(from: &Path, to: &Path, added: &mut Vec<PathBuf>) -> io::Result<()> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir)?;
     }
-    let partial = to.with_extension("partial");
-    added.push(partial.clone());
-    fs::copy(from, &partial)?;
-    fs::File::open(&partial)?.sync_all()?;
-    fs::rename(&partial, to)?;
+    store::copy_whole(from, to)?;
     added.push(to.to_path_buf());
     Ok(())
 }

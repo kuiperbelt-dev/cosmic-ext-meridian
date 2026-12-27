@@ -527,7 +527,12 @@ impl App {
             .map(|d| (d.key, d.name, d.record))
             .collect();
         let mut results = Results::new("Calibration finished", shown, true);
-        results.note = Some("Your settings are as before. Keep applies this result.");
+        // A run that was cut off leaves the monitors as it set them.
+        let changed = |key: &str| self.left_changed.iter().any(|d| d.key == key);
+        results.note = Some(match self.result.split('+').any(changed) {
+            true => "Your settings are still changed. Keep applies this result.",
+            false => "Your settings are as before. Keep applies this result.",
+        });
         self.page = Page::Results(results);
     }
 
@@ -911,7 +916,15 @@ impl App {
                 }
             }
             Message::Check(index) => {
-                if let Some(plan) = self.plan(Kind::Check, Some(index)) {
+                if let Some(d) = self.displays.get(index)
+                    && let Some(last) = store::calibration_for(&d.history, self.states.get(&d.plan.key))
+                    && !last.profile.exists()
+                {
+                    self.notice = Some(format!(
+                        "The profile of the {} was removed. Calibrate it again to check it.",
+                        d.plan.sized_name()
+                    ));
+                } else if let Some(plan) = self.plan(Kind::Check, Some(index)) {
                     self.ask_about_warm_up(plan);
                 }
             }
@@ -2604,6 +2617,32 @@ mod tests {
         assert!(!asked(&app));
         let _ = app.update(Message::Displays(job::find_displays(true)));
         assert!(asked(&app));
+    }
+
+    #[test]
+    fn a_result_found_with_settings_still_changed_says_so() {
+        for changed in [false, true] {
+            let (mut app, _temp) = waiting(&format!("note-{changed}"));
+            app.left_changed = if changed { job::find_displays(true) } else { Vec::new() };
+            app.show_unfinished();
+            let Page::Results(results) = &app.page else {
+                panic!("no result")
+            };
+            assert_eq!(results.note.is_some_and(|n| n.contains("still changed")), changed);
+        }
+    }
+
+    #[test]
+    fn a_check_without_the_profile_is_refused_before_the_meter_is_asked_for() {
+        let (mut app, temp) = app("check-removed");
+        let data = app.dirs.as_ref().unwrap().data.clone();
+        let mut r = words::tests::record(1, Kind::Calibration);
+        r.profile = temp.0.join("gone.icc");
+        store::add(&data, "SIM-WIDE", &r).unwrap();
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        let _ = app.update(Message::Check(0));
+        assert!(matches!(app.page, Page::Home));
+        assert!(app.notice.as_ref().is_some_and(|n| n.contains("was removed")));
     }
 
     #[test]

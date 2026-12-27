@@ -744,6 +744,8 @@ impl Session<'_> {
     /// says it is there. Asks again when the meter cannot be found there.
     fn place(&mut self, rig: &mut dyn Rig, display: &DisplayPlan, mut trouble: Option<Trouble>) -> Result<Placed> {
         let mut over = false;
+        // It was measuring and is to be put back, so a meter that fails is asked for again.
+        let back = trouble.is_some();
         // A meter that has found its zero is kept, so it need not do that again.
         let mut zeroed = None;
         if self.plan.zero_first {
@@ -786,9 +788,10 @@ impl Session<'_> {
                     zeroed = keep.then_some(meter);
                 }
                 // It may have been unplugged to move it, after it found its zero.
-                Err(e) if keep && e.is::<MeterError>() => {
+                Err(e) if (keep || back) && e.is::<MeterError>() => {
                     self.check_cancel()?;
-                    trouble = Some(Trouble::NoMeter);
+                    say!("[{}] meridian: {e:#}", now());
+                    trouble = Some(if back { Trouble::Lost } else { Trouble::NoMeter });
                 }
                 Err(e) => return Err(e),
             }
@@ -1753,6 +1756,17 @@ mod tests {
     }
 
     #[test]
+    fn a_meter_that_fails_while_being_put_back_is_asked_for_again() {
+        let rig = FakeRig::two_displays();
+        let p = one_display(&rig, "lost-twice");
+        // Every reading from here on fails.
+        rig.fail_meter_after(Some(45));
+        let run = patient(rig, p, 4);
+        assert_eq!(*run.result.as_ref().unwrap(), Ending::Canceled);
+        assert_eq!(troubles(&run)[1..4], [Some(Trouble::Lost); 3]);
+    }
+
+    #[test]
     fn white_counts_as_changed_past_what_a_meter_left_in_place_reads() {
         let white = D65.at_luminance(100.0);
         assert!(same_white(D65.at_luminance(104.0), white));
@@ -1992,11 +2006,16 @@ mod tests {
             rig.fail_meter_after(meter_dies);
             let before = [0, 1].map(|i| rig.panel(i).with(|m| m.state()));
             let p = plan(&rig, Goal::Vivid, dirs(name));
-            let run = play(rig, p, answer, cancel_at);
-            let ending = run.result.as_ref().ok();
-            let expected = [("undo", Ending::Undone), ("cancel", Ending::Canceled)];
-            let expected = expected.iter().find(|(n, _)| *n == name).map(|(_, e)| e);
-            assert_eq!(ending, expected, "{name}: {:?}", run.result);
+            // A meter that stays dead is asked for until the user cancels.
+            let run = match meter_dies {
+                Some(_) => patient(rig, p, 3),
+                None => play(rig, p, answer, cancel_at),
+            };
+            let expected = match name {
+                "undo" => Ending::Undone,
+                _ => Ending::Canceled,
+            };
+            assert_eq!(run.result.as_ref().ok(), Some(&expected), "{name}: {:?}", run.result);
             let after = [0, 1].map(|i| run.rig.panel(i).with(|m| m.state()));
             assert_eq!(after, before, "{name}");
             assert_eq!(installed(&run.dirs), 0, "{name}");
