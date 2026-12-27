@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- How long a run takes is said before it starts, and a notification tells you when to move the meter and when it is done.
 - The warm-up counts from when the computer started or woke, and a check waits for it too.
 - Without a meter the window says what one is, links to the ones that work, and grays out the goals.
 - A meter unplugged while measuring is asked for again, and measuring goes on from there. Meter errors are in plain words.

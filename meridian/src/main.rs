@@ -37,7 +37,7 @@ use meridian_core::goal::{Gamut, Goal};
 use meridian_hw::awake;
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
-use meridian_hw::session::{Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
+use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
 use meridian_hw::setup::{self, Setup, States};
 use meridian_hw::spotread::{self, MeterInfo};
 use meridian_hw::store::{self, ByEye, Kind, Record};
@@ -287,6 +287,8 @@ struct App {
     job: Option<Job>,
     /// The displays of the running job, by the index its events use.
     working_on: Vec<DisplayPlan>,
+    /// How long each display of the run takes.
+    run_time: Duration,
     checking: bool,
     /// The user was asked to turn the controls of a monitor.
     by_hand: bool,
@@ -594,6 +596,7 @@ impl App {
     }
 
     fn start(&mut self, plan: Plan) {
+        self.run_time = session::usual_time(&plan);
         self.notice = None;
         self.checking = plan.kind == Kind::Check;
         self.by_hand = false;
@@ -605,6 +608,32 @@ impl App {
             step: Step::Starting,
             progress: None,
         };
+    }
+
+    /// What to tell someone who has walked away, when a run needs them or has ended.
+    fn alert(&self, display: usize, step: &Step) -> Option<String> {
+        let Step::Place { trouble } = step else { return None };
+        let name = self.working_on.get(display)?.sized_name();
+        match trouble {
+            Some(Trouble::Moved | Trouble::Lost) => Some(format!("Put the meter back on the {name}")),
+            _ if display > 0 => Some(format!("Move the meter to the {name}")),
+            _ => None,
+        }
+    }
+
+    /// A desktop notification.
+    fn notify(&self, text: &str) {
+        if self.demo {
+            return;
+        }
+        let sent = std::process::Command::new("notify-send")
+            .args(["--app-name=Meridian", "--icon", meridian_hw::APP_ID, text])
+            .spawn();
+        match sent {
+            // Waited for elsewhere, so that the window does not.
+            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+            Err(e) => say!("[{}] meridian: no notification: {e}", meridian_hw::session::now()),
+        }
     }
 
     fn is_working(&self) -> bool {
@@ -681,13 +710,18 @@ impl App {
         };
         // The result first: every event a finished session sent is then already in the queue.
         let result = job.result();
-        for event in job.events() {
+        let events: Vec<Event> = job.events().into_iter().collect();
+        let canceled = job.canceled();
+        for event in events {
             match event {
                 Event::Step {
                     display,
                     step,
                     progress,
-                } if !job.canceled() => {
+                } if !canceled => {
+                    if let Some(text) = self.alert(display, &step) {
+                        self.notify(&text);
+                    }
                     self.by_hand |= matches!(step, Step::Guide { .. });
                     self.page = Page::Running {
                         display,
@@ -707,11 +741,11 @@ impl App {
                         true => "Check finished",
                         false => "Calibration finished",
                     };
+                    self.notify(title);
                     self.page = Page::Results(Results::new(title, shown, !self.checking));
                 }
             }
         }
-        let canceled = job.canceled();
         if canceled && result.is_none() {
             self.page = Page::Ending("Putting your settings back");
         }
@@ -1301,6 +1335,7 @@ impl cosmic::Application for App {
             page: Page::Home,
             job: None,
             working_on: Vec::new(),
+            run_time: Duration::ZERO,
             checking: false,
             by_hand: false,
             notice,
@@ -2088,6 +2123,19 @@ impl App {
         section.into()
     }
 
+    fn time_after_warm_up(&self) -> String {
+        let Page::WarmUp(plan) = &self.page else {
+            return String::new();
+        };
+        let displays = plan.displays.len();
+        let time = words::about_minutes(session::usual_time(plan) * displays as u32).to_lowercase();
+        match displays {
+            1 => format!("Then {time}."),
+            2 => format!("Then {time} for both displays."),
+            _ => format!("Then {time} for all displays."),
+        }
+    }
+
     fn warm_up(&self) -> Element<'_, Message> {
         let left = self.warm_up_left();
         let ready = left.is_zero();
@@ -2103,6 +2151,7 @@ impl App {
                 "Colors shift for the first 15 minutes after a display turns on. If yours have been on for a while, start now.",
             ),
             widget::text::title1(format!("{}:{:02}", seconds / 60, seconds % 60)).into(),
+            centered_text(self.time_after_warm_up()),
             bar(1.0 - left.as_secs_f32() / WARM_UP.as_secs_f32()),
             widget::row::with_children(vec![
                 widget::button::text("Cancel").on_press(Message::Cancel).into(),
@@ -2171,9 +2220,10 @@ impl App {
                 "Near the middle, flat against the glass. Tilt the screen back a little so the meter rests on it.",
             ));
             if !again {
-                parts.push(centered_text(
-                    "Then press Start. The screen will fill with changing colors until this display is done.",
-                ));
+                parts.push(centered_text(format!(
+                    "Then press Start. The screen will fill with changing colors. {} for this display.",
+                    words::about_minutes(self.run_time)
+                )));
             }
             let start = widget::button::suggested(if again {
                 "Continue"
@@ -2439,6 +2489,18 @@ mod tests {
             assert!(failure(&error).starts_with("The meter stopped answering"));
         }
         assert_eq!(failure(&anyhow::anyhow!("no room")), "no room");
+    }
+
+    #[test]
+    fn someone_away_is_told_when_the_meter_must_be_moved() {
+        let (mut app, _temp) = app("alert");
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        app.working_on = app.plans();
+        let place = |trouble| Step::Place { trouble };
+        assert_eq!(app.alert(0, &place(None)), None);
+        assert!(app.alert(1, &place(None)).is_some_and(|t| t.starts_with("Move the meter to")));
+        assert!(app.alert(0, &place(Some(Trouble::Moved))).is_some_and(|t| t.starts_with("Put the meter back")));
+        assert_eq!(app.alert(1, &Step::Starting), None);
     }
 
     #[test]

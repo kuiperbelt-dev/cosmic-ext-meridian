@@ -584,6 +584,12 @@ fn work(plan: &Plan, step: &Step, queued: usize) -> (Work, Later) {
     (work, later)
 }
 
+/// How long one display of the plan takes at the usual speed, without the time the user takes.
+pub fn usual_time(plan: &Plan) -> Duration {
+    let (_, later) = work(plan, &Step::Place { trouble: None }, 0);
+    Duration::from_secs_f64(later.fixed + later.readings)
+}
+
 impl Session<'_> {
     fn check_cancel(&self) -> Result<()> {
         if self.ch.cancel.load(Ordering::Relaxed) {

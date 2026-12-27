@@ -82,6 +82,14 @@ pub fn left_off(r: &Record) -> Option<&'static str> {
     }
 }
 
+/// "About 9 minutes", rounded up.
+pub fn about_minutes(time: std::time::Duration) -> String {
+    match time.as_secs().div_ceil(60) {
+        0 | 1 => "About a minute".into(),
+        m => format!("About {m} minutes"),
+    }
+}
+
 /// Why a result is not where it was aimed, where there is something to say.
 pub fn why_off(r: &Record) -> Option<String> {
     let white = !r.white_on_target() && tint(r.white, &r.target).is_some();
@@ -498,6 +506,13 @@ pub(crate) mod tests {
             };
             assert_eq!(status(&history, None, is, 60), (true, text.to_string()));
         }
+    }
+
+    #[test]
+    fn a_time_is_rounded_up_to_whole_minutes() {
+        let about = |s| about_minutes(std::time::Duration::from_secs(s));
+        assert_eq!(about(40), "About a minute");
+        assert_eq!(about(481), "About 9 minutes");
     }
 
     #[test]

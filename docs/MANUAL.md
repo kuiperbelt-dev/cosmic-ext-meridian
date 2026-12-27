@@ -91,7 +91,8 @@ dim display limits the others. It does not give them the same color range.
    with the meter. You do this once.
 3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button.
 4. **Let your displays warm up.** The count is 15 minutes from when the computer started or woke, for a calibration
-   or a check. If the displays have been on for a while, press **Start now**.
+   or a check. If the displays have been on for a while, press **Start now**. The page says how long the run
+   takes, and a notification tells you when to move the meter and when it is done.
 5. Some meters first ask to be zeroed: put the cap on or set the meter on its base, as the screen says, and
    press **Continue**.
 6. Put the meter flat against the glass near the middle of the display named. Tilt the screen back a little so
