@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- While displays are to match, one that needs it can be calibrated alone, to what the other one reached.
 - After 60 days without a calibration or check, a display is marked to be checked again. Older results show their date.
 - How long a run takes is said before it starts, and a notification tells you when to move the meter and when it is done.
 - The warm-up is asked about before every calibration and check, also when the app has been open a while.

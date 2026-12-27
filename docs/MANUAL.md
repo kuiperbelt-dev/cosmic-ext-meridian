@@ -89,7 +89,7 @@ dim display limits the others. It does not give them the same color range.
 1. Plug in the meter. The line beside the button says when it is connected.
 2. For a Spyder 4 or 5, press **Choose file…** if it is shown, and choose the installer file that came
    with the meter. You do this once.
-3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button.
+3. Pick a goal and press **Calibrate**. With matching off, each display has its own **Calibrate…** button. With matching on, a display that needs it has one too while another is as measured: it is brought to what that one reached.
 4. **Let your displays warm up.** The count is 15 minutes from when the computer started or woke, for a calibration
    or a check. If the displays have been on for a while, press **Start now**. The page says how long the run
    takes, and a notification tells you when to move the meter and when it is done.

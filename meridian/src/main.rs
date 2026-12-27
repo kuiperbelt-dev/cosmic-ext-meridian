@@ -33,7 +33,7 @@ use cosmic::widget::{self, settings as ui};
 use cosmic::{ApplicationExt as _, Element, theme};
 use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
-use meridian_core::goal::{Gamut, Goal};
+use meridian_core::goal::{Gamut, Goal, Target};
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
 use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
@@ -422,10 +422,22 @@ impl App {
                 ..d.plan.clone()
             })
             .collect();
+        let reference = only
+            .filter(|_| kind == Kind::Calibration)
+            .and_then(|i| self.reference(i));
+        let target = match &reference {
+            Some((_, to)) => Target {
+                white: to.white_point(),
+                luminance: to.white.y,
+                ..to.target
+            },
+            None => self.settings.target(),
+        };
         Some(Plan {
             kind,
             goal: self.settings.goal,
-            target: self.settings.target(),
+            target,
+            matched_to: reference.map(|(name, _)| name),
             matching: self.settings.matching && displays.len() > 1,
             as_seen: self.settings.as_seen,
             displays,
@@ -433,6 +445,27 @@ impl App {
             zero_first: self.meter.as_ref().is_some_and(MeterInfo::zeroes_first),
             generic_meter: self.meter.as_ref().is_some_and(MeterInfo::needs_import),
             dirs: self.dirs.clone()?,
+        })
+    }
+
+    /// The calibrated display that one in need of it can be brought to, while they are to
+    /// match: it has the chosen goal and is set as it was measured. A match by eye that is
+    /// being followed takes calibrating all of them.
+    fn reference(&self, index: usize) -> Option<(String, Record)> {
+        if !self.settings.matching || (self.settings.as_seen && self.seen_alike) {
+            return None;
+        }
+        let needs = self.displays.get(index)?;
+        if self.status(needs).0 {
+            return None;
+        }
+        let mut others = self.displays.iter().enumerate().filter(|(i, _)| *i != index);
+        others.find_map(|(_, d)| {
+            let state = self.states.get(&d.plan.key);
+            let last = store::calibration_for(&d.history, state)?;
+            let as_measured = state.is_none_or(|s| last.stands(s));
+            (self.status(d).0 && as_measured && last.goal == self.settings.goal)
+                .then(|| (d.plan.name.clone(), last.clone()))
         })
     }
 
@@ -1834,9 +1867,11 @@ impl App {
                 let check = widget::button::standard("Check");
                 buttons.push(check.on_press_maybe(ready.then_some(Message::Check(i))).into());
             }
-            if !together && self.displays.len() > 1 {
-                // The missing file is the one main thing while it is missing.
-                let calibrate = if self.needs_import() {
+            let alone = together && self.reference(i).is_some();
+            if (!together && self.displays.len() > 1) || alone {
+                // The missing file is the one main thing while it is missing, and calibrating
+                // all of them while they are to match.
+                let calibrate = if alone || self.needs_import() {
                     widget::button::standard("Calibrate…")
                 } else {
                     widget::button::suggested("Calibrate…")
@@ -2382,6 +2417,7 @@ fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
 mod tests {
     use super::*;
     use cosmic::Application as _;
+    use meridian_core::color::D65;
     use meridian_core::ddc::PanelState;
 
     struct Temp(PathBuf);
@@ -2508,6 +2544,29 @@ mod tests {
         let (mut app, _temp) = waiting("again");
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1));
+    }
+
+    #[test]
+    fn one_display_that_needs_it_is_aimed_at_what_the_other_reached() {
+        let (mut app, _temp) = app("reference");
+        let _ = app.update(Message::Displays(job::find_displays(true)));
+        app.states.clear();
+        app.setups.clear();
+        let mut good = words::tests::record(now(), Kind::Calibration);
+        good.white = D65.at_luminance(97.0);
+        good.target.luminance = 100.0;
+        app.displays[0].history = vec![good];
+        let plan = app.plan(Kind::Calibration, Some(1)).unwrap();
+        assert_eq!(plan.matched_to.as_deref(), Some("Wide-gamut display"));
+        assert!((plan.target.luminance - 97.0).abs() < 1e-9);
+        assert_eq!(plan.displays.len(), 1);
+        // The good one, or a goal the other was not made for, takes nothing from the other.
+        assert_eq!(app.plan(Kind::Calibration, Some(0)).unwrap().matched_to, None);
+        app.settings.goal = Goal::Print;
+        assert_eq!(app.plan(Kind::Calibration, Some(1)).unwrap().matched_to, None);
+        app.settings.goal = Goal::Accurate;
+        app.settings.matching = false;
+        assert_eq!(app.plan(Kind::Calibration, Some(1)).unwrap().matched_to, None);
     }
 
     #[test]

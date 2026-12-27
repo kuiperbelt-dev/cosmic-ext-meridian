@@ -130,6 +130,9 @@ pub struct Plan {
     pub target: Target,
     /// Hold every display to what all of them can reach.
     pub matching: bool,
+    /// The display left as it is, when one alone is brought to what that one reached. The
+    /// target is then its white.
+    pub matched_to: Option<String>,
     /// Match what the user matched by eye, where they did.
     pub as_seen: bool,
     pub displays: Vec<DisplayPlan>,
@@ -1136,7 +1139,7 @@ impl Session<'_> {
 
         let (preset, brightness, gains) = settings(station);
         let others = self.plan.displays.iter().filter(|d| d.key != display.key);
-        let record = Record {
+        let mut record = Record {
             taken_at,
             kind: Kind::Calibration,
             goal: self.plan.goal,
@@ -1162,6 +1165,13 @@ impl Session<'_> {
                 Vec::new()
             },
         };
+        // Only what got there is called matched.
+        if let Some(to) = &self.plan.matched_to
+            && record.white_on_target()
+            && record.brightness_on_target()
+        {
+            record.matched_with = vec![to.clone()];
+        }
         Ok(Finished { index, record, profile })
     }
 
@@ -1352,6 +1362,7 @@ mod tests {
             goal,
             target: goal.target(),
             matching: true,
+            matched_to: None,
             as_seen: true,
             displays: rig.displays(),
             patches: 60,
@@ -1559,6 +1570,26 @@ mod tests {
 
     fn installed(dirs: &Dirs) -> usize {
         fs::read_dir(&dirs.profiles).map_or(0, |d| d.count())
+    }
+
+    #[test]
+    fn one_display_brought_to_another_is_called_matched_only_when_it_gets_there() {
+        for (luminance, expected) in [(100.0, vec!["Other".to_string()]), (5000.0, vec![])] {
+            let rig = FakeRig::two_displays();
+            let mut p = plan(&rig, Goal::Vivid, dirs(&format!("matched-to-{luminance}")));
+            p.displays.truncate(1);
+            p.matching = false;
+            p.matched_to = Some("Other".into());
+            p.target.luminance = luminance;
+            let data = p.dirs.data.clone();
+            let key = p.displays[0].key.clone();
+            let run = play(rig, p, Command::Keep, None);
+            assert_eq!(*run.result.as_ref().unwrap(), Ending::Kept);
+            let history = store::history(&data, &key);
+            assert_eq!(history[0].target.luminance, luminance);
+            assert_eq!(history[0].matched_with, expected, "{luminance}");
+            let _ = fs::remove_dir_all(data.parent().unwrap());
+        }
     }
 
     #[test]

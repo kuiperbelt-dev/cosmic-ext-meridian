@@ -58,6 +58,7 @@ impl Script {
             "match" => Message::Matching(true),
             "separate" => Message::Matching(false),
             "calibrate" => Message::Calibrate(None),
+            "calibrate-first" => Message::Calibrate(Some(0)),
             "start" => Message::WarmedUp,
             "check" => Message::Check(0),
             "results" => Message::Results(0),
