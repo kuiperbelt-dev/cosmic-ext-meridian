@@ -1,4 +1,4 @@
-<img src="https://kuiperbelt.dev/img/app-meridian.svg" alt="" width="96" align="right">
+<img src="packaging/dev.kuiperbelt.Meridian.svg" alt="" width="96" align="right">
 
 # Meridian
 
