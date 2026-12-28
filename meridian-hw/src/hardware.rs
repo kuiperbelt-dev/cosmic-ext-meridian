@@ -1,5 +1,6 @@
 //! The real displays and the real meter.
 
+use crate::Plain;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -54,7 +55,7 @@ impl Rig for HardwareRig {
         let found = displays()
             .into_iter()
             .find(|d| d.id.key() == display.identity && d.connector == display.connector)
-            .with_context(|| format!("{} is not connected", display.name))?;
+            .with_context(|| Plain(format!("{} is not connected", display.name)))?;
         Ok(found.control.map(|c| Box::new(c) as Box<dyn MonitorControl>))
     }
 

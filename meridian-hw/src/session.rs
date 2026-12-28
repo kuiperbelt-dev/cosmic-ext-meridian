@@ -27,7 +27,7 @@ use crate::setup;
 use crate::spotread::Ask;
 use crate::store::{Accuracy, Checked, Kind, Pair, Record};
 use crate::tint::{self, Ramps, Tint};
-use crate::{recovery, store, unfinished};
+use crate::{Plain, recovery, store, unfinished};
 
 /// The MCCS color preset for sRGB.
 pub const SRGB_PRESET: u16 = 0x01;
@@ -370,7 +370,7 @@ fn untinted(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Vec<Box<dyn
     for (display, ramps) in plan.displays.iter().zip(&mut all) {
         match tint::check(ramps.as_mut(), &display.name) {
             Tint::Clear => {}
-            Tint::Tinted(text) => bail!(text),
+            Tint::Tinted(text) => bail!(Plain(text)),
             Tint::Unknown(text) => {
                 ch.events.send(Event::Notice(text)).context("the window closed")?;
             }
@@ -384,7 +384,7 @@ fn untinted(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Vec<Box<dyn
 pub(crate) fn restore_leftovers(rig: &mut dyn Rig, displays: &[DisplayPlan], dir: &Path) -> Result<()> {
     for display in displays {
         if let Some(snapshot) = recovery::load(dir, display)
-            .with_context(|| format!("the saved settings of {} cannot be read", display.name))?
+            .with_context(|| Plain(format!("the saved settings of {} cannot be read", display.name)))?
         {
             put_back(rig, display, &snapshot, dir)?;
         }
@@ -406,7 +406,9 @@ pub(crate) fn finish(
         for (index, _) in snapshots {
             cleared = cleared.and(recovery::clear(dir, &displays[*index]));
         }
-        cleared.context("the result was kept, but Meridian will offer to undo it at the next start")?;
+        cleared.context(Plain(
+            "the result was kept, but Meridian will offer to undo it at the next start".into(),
+        ))?;
         return result;
     }
     let mut failed = None;
@@ -471,7 +473,7 @@ pub fn put_back(rig: &mut dyn Rig, display: &DisplayPlan, snapshot: &Snapshot, d
         .control(display)
         .and_then(|c| c.context("the monitor is gone"))
         .and_then(|mut c| Ok(snapshot.restore_confirmed(&mut c)?));
-    restored.with_context(|| format!("{} still has changed settings", display.name))?;
+    restored.with_context(|| Plain(format!("{} still has changed settings", display.name)))?;
     recovery::clear(dir, display)?;
     Ok(())
 }
@@ -646,14 +648,14 @@ impl Session<'_> {
         let index = self.current;
         let name = &self.plan.displays[index].name;
         if let Tint::Tinted(text) = tint::check(self.ramps[index].as_mut(), name) {
-            bail!(text);
+            bail!(Plain(text));
         }
         if let Some(Ok(now)) = station.control.as_mut().map(|c| c.get(Vcp::Brightness)) {
             match self.brightness.insert(index, now) {
-                Some(was) if was != now => bail!(
+                Some(was) if was != now => bail!(Plain(format!(
                     "The brightness of {name} changed from {was} to {now} during the run. {}",
                     "The brightness keys or a brightness applet most likely did it. Leave them alone while measuring."
-                ),
+                ))),
                 _ => {}
             }
         }
@@ -1210,7 +1212,7 @@ impl Session<'_> {
         let state = station.control.as_mut().and_then(|c| PanelState::read(c).ok());
         let history = store::history(&self.plan.dirs.data, &display.key);
         let last = store::calibration_for(&history, state.as_ref())
-            .context("this display has not been calibrated yet")?
+            .context(Plain("this display has not been calibrated yet".into()))?
             .clone();
         let mut good = placed;
         let (white, checked) = loop {
@@ -1269,7 +1271,7 @@ impl Session<'_> {
         let waiting = waiting.collect();
         let built: Vec<PathBuf> = finished.iter().map(|f| f.profile.clone()).collect();
         // Stored before the question, so no answer or lack of one loses the run.
-        let id = unfinished::save(data, waiting, &built).context("the result could not be stored")?;
+        let id = unfinished::save(data, waiting, &built).context(Plain("the result could not be stored".into()))?;
         self.ch
             .events
             .send(Event::Review(records))

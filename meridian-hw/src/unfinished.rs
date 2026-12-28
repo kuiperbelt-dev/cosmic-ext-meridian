@@ -1,6 +1,7 @@
 //! A calibration that is measured and not yet kept. Its records and profiles are on disk
 //! before the user is asked, so closing the window loses none of them.
 
+use crate::Plain;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -123,7 +124,7 @@ pub fn discard(data: &Path, id: &str) -> io::Result<()> {
 /// Installs the profiles and adds the results to each display's history: all of them, or
 /// after an error none.
 pub(crate) fn install(data: &Path, id: &str) -> Result<()> {
-    let unfinished = load(data, id).context("the result is no longer there")?;
+    let unfinished = load(data, id).context(Plain("the result is no longer there".into()))?;
     let mut added = Vec::new();
     let done = install_all(data, &unfinished, &mut added);
     if done.is_err() {
@@ -163,16 +164,16 @@ fn copy(from: &Path, to: &Path, added: &mut Vec<PathBuf>) -> io::Result<()> {
 /// installs it. Refuses when that cannot be done for every display of the result. After an
 /// error the monitors are as before and the result still waits.
 pub fn keep(rig: &mut dyn Rig, displays: &[DisplayPlan], dirs: &Dirs, id: &str) -> Result<()> {
-    let unfinished = load(&dirs.data, id).context("the result is no longer there")?;
+    let unfinished = load(&dirs.data, id).context(Plain("the result is no longer there".into()))?;
     for d in &unfinished.displays {
         if !displays.iter().any(|p| p.key == d.key) {
-            bail!("Connect the {} first. The result includes it.", d.name);
+            bail!(Plain(format!("Connect the {} first. The result includes it.", d.name)));
         }
         if d.silent {
-            bail!(
+            bail!(Plain(format!(
                 "The {} did not answer when it was measured. Undo, then calibrate it again.",
                 d.name
-            );
+            )));
         }
     }
     restore_leftovers(rig, displays, &dirs.recovery)?;

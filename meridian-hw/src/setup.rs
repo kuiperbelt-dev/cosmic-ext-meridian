@@ -1,5 +1,6 @@
 //! Named sets of monitor settings, for going from one to another without a new calibration.
 
+use crate::Plain;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -212,15 +213,15 @@ pub(crate) fn set_all(
         any = true;
         let mut control = rig
             .control(display)?
-            .with_context(|| format!("{} cannot be adjusted from the computer", display.name))?;
+            .with_context(|| Plain(format!("{} cannot be adjusted from the computer", display.name)))?;
         if PanelState::read(&mut control)?.looks_like(wanted) {
             continue;
         }
         keep_safe(index, display, dir, snapshots, |save| wanted.apply(&mut control, save))
-            .with_context(|| format!("{} did not take the settings", display.name))?;
+            .with_context(|| Plain(format!("{} did not take the settings", display.name)))?;
     }
     if !any {
-        bail!("none of the displays in “{}” is connected", setup.name);
+        bail!(Plain(format!("none of the displays in “{}” is connected", setup.name)));
     }
     Ok(Ending::Kept)
 }

@@ -2,6 +2,7 @@
 
 ## 0.1.4 (not released yet)
 
+- Messages in plain words.
 - Enter starts measuring once the meter is in place.
 - In a wide window the drawing of the displays is centered, and the frame of the chosen goal fits its picture.
 - Each setup is described in one line, and white squares stay visible in the light theme.

@@ -313,7 +313,7 @@ A Flatpak keeps the first three and the restore folder under `~/.var/app/dev.kui
 
 ## Troubleshooting
 
-**"ArgyllCMS is not installed. Meridian needs it to measure."** Install the `argyll` package.
+**"Measuring needs one more part."** Install the `argyll` package, then open Meridian again.
 
 **"Needs a colorimeter, a small sensor you put on the screen."** Plug the meter into USB. Only [USB meters](#meters) are found.
 

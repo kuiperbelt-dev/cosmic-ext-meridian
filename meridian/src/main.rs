@@ -35,6 +35,7 @@ use cosmic::{ApplicationExt as _, Element, theme};
 use meridian_core::adjust::{AdjustError, MeterError};
 use meridian_core::argyll::spotread::Zeroing;
 use meridian_core::goal::{Gamut, Goal, Target};
+use meridian_hw::Plain;
 use meridian_hw::monitor;
 use meridian_hw::progress::Progress;
 use meridian_hw::session::{self, Balance, Command, Dirs, DisplayPlan, Ending, Event, Plan, Step, Trouble};
@@ -52,6 +53,39 @@ const APP_NAME: &str = "Meridian";
 const WARM_UP: Duration = Duration::from_secs(15 * 60);
 const METERS: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/MANUAL.md#meters");
 
+/// What is in the error for the user to read: its own sentence, or that the disk is full or closed to Meridian.
+/// The whole error goes to the log.
+fn reason(e: &anyhow::Error) -> String {
+    say!("[{}] meridian: {e:#}", meridian_hw::session::now());
+    if let Some(Plain(text)) = e.downcast_ref() {
+        let mut chars = text.chars();
+        let first: String = chars.next().into_iter().flat_map(char::to_uppercase).collect();
+        let end = if text.ends_with(['.', '!', '?']) { "" } else { "." };
+        return format!("{first}{}{end}", chars.as_str());
+    }
+    let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
+    io.map_or_else(String::new, |e| disk(e).to_string())
+}
+
+fn disk(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull => "The disk is full.",
+        std::io::ErrorKind::PermissionDenied => "Meridian is not allowed to use that file.",
+        _ => "",
+    }
+}
+
+/// `what` was not done, followed by the reason when there is one to give.
+fn not_done(what: &str, why: &str) -> String {
+    format!("{what} {why}").trim_end().to_string()
+}
+
+/// [`not_done`] for a file that could not be read or written.
+fn not_saved(what: &str, e: &std::io::Error) -> String {
+    say!("[{}] meridian: {what} {e}", meridian_hw::session::now());
+    not_done(what, disk(e))
+}
+
 /// What to say about a run that stopped on an error.
 fn failure(e: &anyhow::Error) -> String {
     let meter = e.is::<MeterError>() || matches!(e.downcast_ref(), Some(AdjustError::Meter(_)));
@@ -59,7 +93,12 @@ fn failure(e: &anyhow::Error) -> String {
         say!("[{}] meridian: {e:#}", meridian_hw::session::now());
         "The meter stopped answering. Unplug it, plug it in again and start over.".into()
     } else {
-        format!("{e:#}")
+        let why = reason(e);
+        if why.is_empty() {
+            "The run stopped because of an error. Start over.".into()
+        } else {
+            why
+        }
     }
 }
 
@@ -322,10 +361,13 @@ fn ask_for_meter() -> Task<Message> {
         Message::Meter(match found {
             Ok(Ok(meter)) => Ok(meter),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err("ArgyllCMS is not installed. Meridian needs it to measure.".into())
+                Err("Measuring needs one more part. Install the “argyll” package, then open Meridian again.".into())
             }
-            Ok(Err(e)) => Err(e.to_string()),
-            Err(e) => Err(e.to_string()),
+            Ok(Err(e)) => Err(not_saved("The meter could not be looked for.", &e)),
+            Err(e) => {
+                say!("[{}] meridian: looking for the meter: {e}", meridian_hw::session::now());
+                Err("The meter could not be looked for.".into())
+            }
         })
     })
 }
@@ -368,7 +410,7 @@ impl App {
             self.seen_alike = !store::seen_alike(&dirs.data, &keys).is_empty();
             match setup::load(&dirs.data) {
                 Ok(all) => self.setups = all,
-                Err(e) => self.notice = Some(format!("Your setups could not be read: {e}")),
+                Err(e) => self.notice = Some(not_saved("Your setups could not be read.", &e)),
             }
             self.stale = true;
         }
@@ -403,7 +445,7 @@ impl App {
     fn change_setups(&mut self, changed: std::io::Result<Vec<Setup>>) {
         match changed {
             Ok(all) => self.setups = all,
-            Err(e) => self.notice = Some(format!("Your setups could not be saved: {e}")),
+            Err(e) => self.notice = Some(not_saved("Your setups could not be saved.", &e)),
         }
     }
 
@@ -411,7 +453,7 @@ impl App {
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
-            self.notice = Some(format!("Your choices could not be saved: {e}"));
+            self.notice = Some(not_saved("Your choices could not be saved.", &e));
         }
     }
 
@@ -544,7 +586,7 @@ impl App {
             Some(Toast::Kept) | None => Ok(()),
         };
         if let Err(e) = done {
-            self.notice = Some(format!("Your changes could not be saved: {e}"));
+            self.notice = Some(not_saved("Your changes could not be saved.", &e));
         }
     }
 
@@ -592,7 +634,7 @@ impl App {
             Ok(0) => Task::none(),
             Ok(_) => self.tell(Toast::ProfileRemoved),
             Err(e) => {
-                self.notice = Some(format!("The profile could not be removed: {e}"));
+                self.notice = Some(not_saved("The profile could not be removed.", &e));
                 Task::none()
             }
         }
@@ -628,7 +670,7 @@ impl App {
         self.page = Page::Ending("Installing the profile");
         cosmic::task::future(async move {
             let done = tokio::task::spawn_blocking(move || {
-                job::keep_unfinished(&plans, demo, &dirs, &id).map_err(|e| format!("{e:#}"))
+                job::keep_unfinished(&plans, demo, &dirs, &id).map_err(|e| reason(&e))
             });
             Message::KeptLater(done.await.unwrap_or_else(|e| Err(e.to_string())))
         })
@@ -763,7 +805,7 @@ impl App {
         self.notice = match result {
             Ok(Ending::Kept) => note,
             Ok(_) => Some("Your settings are as they were.".into()),
-            Err(e) => Some(format!("{e:#}")),
+            Err(e) => Some(failure(&e)),
         };
         self.reload_history();
         self.look_for_left_changed();
@@ -860,6 +902,13 @@ impl App {
         }
         self.page = Page::Home;
         self.look_for_left_changed();
+        // a monitor that did not take its settings back keeps its recovery file, so none left means all are back
+        if self.left_changed.is_empty()
+            && let Some(notice) = &mut self.notice
+            && notice.starts_with("The run stopped because of an error.")
+        {
+            notice.push_str(" Your monitor settings are as they were.");
+        }
         Task::none()
     }
 
@@ -926,7 +975,7 @@ impl App {
             Message::PageShown => return scroll_to(PAGE.clone(), self.scrolled.into()),
             Message::OpenLink(url) => {
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
-                    self.notice = Some(format!("The link could not be opened: {e}"));
+                    self.notice = Some(not_saved("The link could not be opened.", &e));
                 }
             }
             Message::White(index) => {
@@ -1032,7 +1081,7 @@ impl App {
                             if let Some(dirs) = &self.dirs
                                 && let Err(e) = unfinished::set_undone(&dirs.data, &self.result, true)
                             {
-                                self.notice = Some(format!("Your changes could not be saved: {e}"));
+                                self.notice = Some(not_saved("Your changes could not be saved.", &e));
                             }
                             self.page = Page::Home;
                             return self.tell(Toast::Undone(self.result.clone()));
@@ -1130,7 +1179,7 @@ impl App {
                 let (displays, dirs, demo) = (self.left_changed.clone(), self.dirs.clone(), self.demo);
                 return cosmic::task::future(async move {
                     let done = tokio::task::spawn_blocking(move || match dirs {
-                        Some(dirs) => job::recover(&displays, demo, &dirs).map_err(|e| format!("{e:#}")),
+                        Some(dirs) => job::recover(&displays, demo, &dirs).map_err(|e| reason(&e)),
                         None => Ok(()),
                     });
                     Message::Recovered(done.await.unwrap_or_else(|e| Err(e.to_string())))
@@ -1141,7 +1190,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = job::keep_current(&self.left_changed, dirs)
                 {
-                    self.notice = Some(format!("{e:#}"));
+                    self.notice = Some(not_done("The settings could not be kept.", &reason(&e)));
                 }
                 self.recovery_failed = false;
                 return self.look_for_displays();
@@ -1151,7 +1200,7 @@ impl App {
                 self.recovery_failed = result.is_err();
                 self.notice = Some(match result {
                     Ok(()) => "Your monitor settings are back as they were.".into(),
-                    Err(e) => format!("Not everything could be put back: {e}"),
+                    Err(e) => not_done("Not everything could be put back.", &e),
                 });
                 return self.look_for_displays();
             }
@@ -1174,14 +1223,14 @@ impl App {
                 self.notice = Some("Spyder data imported.".into());
                 return ask_for_meter();
             }
-            Message::Imported(Some(Err(e))) => self.notice = Some(format!("Nothing was imported: {e}")),
+            Message::Imported(Some(Err(e))) => self.notice = Some(format!("Nothing was imported. {e}")),
             Message::OpenFiles(index) => {
                 if let (Some(dirs), Some(d)) = (&self.dirs, self.displays.get(index)) {
                     let opened = std::process::Command::new("xdg-open")
                         .arg(dirs.data.join(&d.plan.key))
                         .spawn();
                     if let Err(e) = opened {
-                        self.notice = Some(format!("The folder could not be opened: {e}"));
+                        self.notice = Some(not_saved("The folder could not be opened.", &e));
                     }
                 }
             }
@@ -1228,7 +1277,7 @@ impl App {
                     self.notice = None;
                     return cosmic::task::future(async move {
                         let done = tokio::task::spawn_blocking(move || {
-                            job::use_setup(&setup, &plans, demo, &dirs).map_err(|e| format!("{e:#}"))
+                            job::use_setup(&setup, &plans, demo, &dirs).map_err(|e| reason(&e))
                         });
                         Message::SetupUsed(done.await.unwrap_or_else(|e| Err(e.to_string())))
                     });
@@ -1237,7 +1286,7 @@ impl App {
             Message::SetupUsed(result) => {
                 self.switching = false;
                 self.stale = true;
-                self.notice = result.err().map(|e| format!("The setup could not be used: {e}"));
+                self.notice = result.err().map(|e| not_done("The setup could not be used.", &e));
                 self.look_for_left_changed();
             }
             Message::AskRemoveSetup(index) => {
@@ -1272,7 +1321,7 @@ impl App {
                 self.drop_toast();
                 if let Some(dirs) = self.dirs.clone() {
                     if let Err(e) = unfinished::set_undone(&dirs.data, &id, false) {
-                        self.notice = Some(format!("Your changes could not be saved: {e}"));
+                        self.notice = Some(not_saved("Your changes could not be saved.", &e));
                     }
                     if let Some(waiting) = unfinished::load(&dirs.data, &id).filter(|w| self.all_here(w)) {
                         self.show_result(waiting);
@@ -1282,7 +1331,7 @@ impl App {
             Message::KeptLater(result) => {
                 self.switching = false;
                 self.page = Page::Home;
-                self.notice = result.err().map(|e| format!("The result could not be kept: {e}"));
+                self.notice = result.err().map(|e| not_done("The result could not be kept.", &e));
                 self.reload_history();
                 self.look_for_left_changed();
                 if self.notice.is_some() {
@@ -1295,7 +1344,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = std::process::Command::new("xdg-open").arg(&dirs.profiles).spawn()
                 {
-                    self.notice = Some(format!("The folder could not be opened: {e}"));
+                    self.notice = Some(not_saved("The folder could not be opened.", &e));
                 }
             }
             Message::CopyProfilePath(at) => {
@@ -1321,7 +1370,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = store::restore_profiles(&dirs.data)
                 {
-                    self.notice = Some(format!("The profile could not be put back: {e}"));
+                    self.notice = Some(not_saved("The profile could not be put back.", &e));
                 }
                 if let Page::Results(results) = &mut self.page {
                     results.look_for_profiles();
@@ -1400,11 +1449,11 @@ impl cosmic::Application for App {
         if flags.demo {
             demo::leave_damaged_recovery(&demo_root.join("restore"));
         }
-        let mut notice = dirs.is_none().then(|| "No home directory was found.".to_string());
+        let mut notice = dirs.is_none().then(|| "Your home folder was not found.".to_string());
         let settings = match settings_path.as_deref().map(Settings::load) {
             Some(Ok(s)) => s,
             Some(Err(e)) => {
-                notice = Some(format!("Your saved choices could not be read: {e}"));
+                notice = Some(not_saved("Your saved choices could not be read.", &e));
                 Settings::default()
             }
             None => Settings::default(),
@@ -1927,7 +1976,7 @@ impl App {
                     .description(if any {
                         "Adjust one display until it looks like the other."
                     } else {
-                        "These displays can't be adjusted from the computer. Turn on DDC/CI in the monitor's menu."
+                        "These displays can’t be adjusted from the computer. Look for “DDC/CI” in the monitor’s own menu and turn it on."
                     })
                     .control(start.on_press_maybe(ready.then_some(Message::ByEye))),
             );
@@ -2781,7 +2830,16 @@ mod tests {
         ] {
             assert!(failure(&error).starts_with("The meter stopped answering"));
         }
-        assert_eq!(failure(&anyhow::anyhow!("no room")), "no room");
+        let generic = "The run stopped because of an error. Start over.";
+        assert_eq!(failure(&anyhow::anyhow!("targen failed: bad")), generic);
+        let said = anyhow::Error::from(Plain("Desk still has changed settings".into()));
+        let wrapped = said.context("while undoing");
+        assert_eq!(failure(&wrapped), "Desk still has changed settings.");
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert_eq!(
+            failure(&anyhow::Error::from(full).context("could not copy")),
+            "The disk is full."
+        );
     }
 
     #[test]

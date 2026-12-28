@@ -61,10 +61,16 @@ pub fn check(ramps: &mut dyn Ramps, name: &str) -> Tint {
         Ok(_) => Tint::Tinted(format!(
             "{name} is tinted by Night Light or another color tool. Turn it off to measure."
         )),
-        Err(e) => Tint::Unknown(format!(
-            "Could not check whether {name} is tinted by Night Light or another color tool ({e}). \
-             Measuring anyway; the result is wrong if one is on."
-        )),
+        Err(e) => {
+            say!(
+                "[{}] meridian: the gamma table of {name} cannot be read: {e}",
+                crate::session::now()
+            );
+            Tint::Unknown(format!(
+                "Could not check whether {name} is tinted by Night Light or another color tool. \
+                 Measuring anyway; the result is wrong if one is on."
+            ))
+        }
     }
 }
 
@@ -215,7 +221,7 @@ mod tests {
         let Tint::Unknown(text) = check(&mut Fixed(Err(err)), "DELL") else {
             panic!("an unreadable device is a warning");
         };
-        assert!(text.contains("permission denied") && text.contains("Measuring anyway"));
+        assert!(!text.contains("permission denied") && text.contains("Measuring anyway"));
     }
 
     #[test]
