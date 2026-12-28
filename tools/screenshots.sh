@@ -51,13 +51,15 @@ start() {
   app=$!
 }
 
-# Waits until the window has stayed the same for a few seconds.
+# Waits until the window is drawn and has stayed the same for a few seconds.
 settle() {
   local last= now same=0
   sleep 3
   for _ in $(seq 90); do
-    now=$(vdesk sh grim -t ppm - | sha256sum)
-    if [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
+    vdesk sh grim -t ppm - > "$work/frame.ppm"
+    now=$(sha256sum < "$work/frame.ppm")
+    # A screen of one color is the bare desktop, before the window is drawn.
+    if [ "$(magick "$work/frame.ppm" -format %k info:)" -gt 1 ] && [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
     [ "$same" -lt 2 ] || return 0
     kill -0 "$app" 2> /dev/null || break
     last=$now
@@ -80,7 +82,7 @@ shot() {
 }
 
 run="calibrate start place place"
-shot home.png 700x1240 "$run keep name:Day save"
+shot home.png 700x1262 "$run keep name:Day save"
 shot meter.png 700x540 "calibrate start"
 shot review.png 700x1342 "$run"
 
@@ -90,7 +92,7 @@ start "$run keep name:Day save expert"
 settle
 vdesk shot "$work/expert.png"
 stop_app
-magick "$work/expert.png" -crop 700x955+0+1136 +repage "$out/expert.png"
+magick "$work/expert.png" -crop 700x955+0+1120 +repage "$out/expert.png"
 
 # Matching by eye covers both displays: the wide one below the standard one.
 vdesk sh swaymsg create_output > /dev/null
