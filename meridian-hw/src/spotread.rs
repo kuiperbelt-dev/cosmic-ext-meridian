@@ -124,18 +124,24 @@ pub fn import_maker_data(installer: &std::path::Path) -> Result<(), String> {
         .arg(installer)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("could not start Argyll's oeminst: {e}"))?;
+        .map_err(|e| {
+            say!(
+                "[{}] meridian: could not start Argyll's oeminst: {e}",
+                crate::session::now()
+            );
+            "A part is missing. Install Meridian again.".to_string()
+        })?;
     if out.status.success() {
         return Ok(());
     }
     let said = [out.stdout, out.stderr].concat();
     let said = String::from_utf8_lossy(&said);
-    Err(said
-        .lines()
-        .rfind(|l| !l.trim().is_empty())
-        .unwrap_or("no message")
-        .trim()
-        .to_string())
+    say!("[{}] meridian: oeminst failed: {}", crate::session::now(), said.trim());
+    Err(if said.contains("No space left") {
+        "The disk is full.".into()
+    } else {
+        "This file holds no data for the meter.".into()
+    })
 }
 
 /// Has the user set the meter up for zeroing.

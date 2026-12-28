@@ -12,7 +12,7 @@ use meridian_core::eye::Look;
 
 use crate::session::{Dirs, DisplayPlan, Ending, Rig, SRGB_PRESET, capture, now, restore_leftovers};
 use crate::store::{self, ByEye, Pair};
-use crate::{recovery, session, setup};
+use crate::{Plain, recovery, session, setup};
 
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -50,7 +50,7 @@ impl Beside {
         let index = plan.displays.len();
         if !snapshots.iter().any(|(i, _)| *i == index) {
             recovery::save(&plan.dirs.recovery, &plan.beside, &self.before)
-                .with_context(|| format!("the settings of {} could not be saved", plan.beside.name))?;
+                .with_context(|| Plain(format!("the settings of {} could not be saved", plan.beside.name)))?;
             snapshots.push((index, self.before.clone()));
         }
         Ok(self.control.set(Vcp::Brightness, brightness)?)
@@ -182,7 +182,7 @@ fn moves(plan: &Plan, rig: &mut dyn Rig, ch: &Channels, snapshots: &mut Vec<(usi
                 for path in written {
                     let _ = std::fs::remove_file(path);
                 }
-                return Err(e).context("the match could not be saved");
+                return Err(e).context(Plain("the match could not be saved".into()));
             }
         }
     }
