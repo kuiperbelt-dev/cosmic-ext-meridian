@@ -1,6 +1,6 @@
 # Meridian changelog
 
-## 0.1.4 (not released yet)
+## 0.1.4 (2026-12-27)
 
 - Messages in plain words.
 - Enter starts measuring once the meter is in place.
