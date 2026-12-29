@@ -6,7 +6,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Meridian</name>
-  <summary>Calibrate and match your displays</summary>
+  <summary>Calibrate your monitors and get them to match</summary>
   <developer id="io.github.prestonbrown"><name>Preston Brown</name></developer>
   <description>
     <p>Meridian measures displays with a colorimeter, sets their brightness and white point, and builds a color profile for each. Measuring needs a colorimeter that ArgyllCMS supports; displays can also be matched by eye without one.</p>
