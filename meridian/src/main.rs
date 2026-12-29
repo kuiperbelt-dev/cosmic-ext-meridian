@@ -1609,68 +1609,40 @@ impl cosmic::Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let page = match &self.page {
-            Page::Home => self.home(),
-            Page::WarmUp(_) => self.warm_up(),
-            Page::Running {
-                display,
-                step,
-                progress,
-            } => self.running(*display, step, progress.as_ref()),
-            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
-            Page::ChooseByEye => self.choose_by_eye(),
-            Page::Comparing(compare) => self.comparing(compare),
-            Page::Ending(what) => ending(what),
-        };
-        // Home places it below the row about an interrupted run.
-        let notice = match &self.page {
-            Page::Running { .. } | Page::Results(_) => self.notice.as_deref(),
-            _ => None,
-        };
-        let notice = notice.map(|n| widget::warning(n).on_close(Message::CloseWarning).into());
-        let kept = self.kept_row();
-        let page = widget::column::with_children(notice.into_iter().chain([page]))
-            .spacing(theme::spacing().space_xs)
-            .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
-            .padding([
-                0,
-                theme::spacing().space_s,
-                if kept.is_some() {
-                    theme::spacing().space_xxs
-                } else {
-                    theme::spacing().space_m
-                },
-                theme::spacing().space_s,
-            ]);
-        // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
-        let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
-            .on_show(|_| Message::PageShown);
-        let scrolls = widget::scrollable(page)
-            .id(PAGE.clone())
-            .on_scroll(|v| Message::Scrolled(v.absolute_offset()));
-        let content: Element<'_, Message> = if let Some(row) = kept {
-            let mut scrolls: Element<'_, Message> = scrolls.height(Length::Fill).into();
+        let content: Element<'_, Message> = if matches!(self.page, Page::WarmUp(_) | Page::Running { .. }) {
+            // The buttons sit under the text, and stay at the bottom of a window too low for both.
+            cosmic::iced::widget::responsive(move |size| {
+                let space = theme::spacing();
+                let row_height = f32::from(space.space_xxs + space.space_l + space.space_s);
+                let page = widget::container(self.scrolled_page()).max_height((size.height - row_height).max(0.0));
+                widget::column::with_children(std::iter::once(page.into()).chain(self.kept_row().map(bottom_row)))
+                    .into()
+            })
+            .into()
+        } else if let Some(row) = self.kept_row() {
+            let mut scrolls: Element<'_, Message> = self.scrolled_page().height(Length::Fill).into();
             // The pages that delete something.
             if matches!(self.page, Page::Home | Page::Results(_)) {
                 scrolls = self.under_toast(scrolls);
             }
-            let row = widget::container(row)
-                .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
-                .padding([
-                    theme::spacing().space_xxs,
-                    theme::spacing().space_s,
-                    theme::spacing().space_s,
-                    theme::spacing().space_s,
-                ]);
-            widget::column::with_children(vec![scrolls, widget::container(row).center_x(Length::Fill).into()]).into()
+            widget::column::with_children(vec![scrolls, bottom_row(row)]).into()
         } else {
-            scrolls.into()
+            self.scrolled_page().into()
         };
         keys::space_presses(content)
     }
 }
 
 /// A single step: large, centered, nothing else on the page.
+/// The buttons of a page, under what scrolls.
+fn bottom_row(row: Element<'_, Message>) -> Element<'_, Message> {
+    let space = theme::spacing();
+    let row = widget::container(row)
+        .max_width(PAGE_WIDTH + 2.0 * f32::from(space.space_s))
+        .padding([space.space_xxs, space.space_s, space.space_s, space.space_s]);
+    widget::container(row).center_x(Length::Fill).into()
+}
+
 fn centered<'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     widget::container(
         widget::column::with_children(children)
@@ -1722,6 +1694,48 @@ impl App {
     }
 
     /// The row a page keeps in sight below what scrolls, if it has one.
+    /// The page itself, which scrolls when the window cannot hold it.
+    fn scrolled_page(&self) -> cosmic::iced::widget::Scrollable<'_, Message, cosmic::Theme> {
+        let page = match &self.page {
+            Page::Home => self.home(),
+            Page::WarmUp(_) => self.warm_up(),
+            Page::Running {
+                display,
+                step,
+                progress,
+            } => self.running(*display, step, progress.as_ref()),
+            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
+            Page::ChooseByEye => self.choose_by_eye(),
+            Page::Comparing(compare) => self.comparing(compare),
+            Page::Ending(what) => ending(what),
+        };
+        // Home places it below the row about an interrupted run.
+        let notice = match &self.page {
+            Page::Running { .. } | Page::Results(_) => self.notice.as_deref(),
+            _ => None,
+        };
+        let notice = notice.map(|n| widget::warning(n).on_close(Message::CloseWarning).into());
+        let page = widget::column::with_children(notice.into_iter().chain([page]))
+            .spacing(theme::spacing().space_xs)
+            .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
+            .padding([
+                0,
+                theme::spacing().space_s,
+                if self.kept_row().is_some() {
+                    theme::spacing().space_xxs
+                } else {
+                    theme::spacing().space_m
+                },
+                theme::spacing().space_s,
+            ]);
+        // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
+        let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
+            .on_show(|_| Message::PageShown);
+        widget::scrollable(page)
+            .id(PAGE.clone())
+            .on_scroll(|v| Message::Scrolled(v.absolute_offset()))
+    }
+
     fn kept_row(&self) -> Option<Element<'_, Message>> {
         match &self.page {
             Page::Home => Some(self.calibrate_row()),
