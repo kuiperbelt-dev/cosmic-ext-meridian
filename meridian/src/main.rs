@@ -1630,9 +1630,18 @@ impl cosmic::Application for App {
         let notice = notice.map(|n| widget::warning(n).on_close(Message::CloseWarning).into());
         let kept = self.kept_row();
         let page = widget::column::with_children(notice.into_iter().chain([page]))
-            .spacing(12)
-            .max_width(PAGE_WIDTH + 32.0)
-            .padding([0, 16, if kept.is_some() { 8 } else { 24 }, 16]);
+            .spacing(theme::spacing().space_xs)
+            .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
+            .padding([
+                0,
+                theme::spacing().space_s,
+                if kept.is_some() {
+                    theme::spacing().space_xxs
+                } else {
+                    theme::spacing().space_m
+                },
+                theme::spacing().space_s,
+            ]);
         // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
         let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
             .on_show(|_| Message::PageShown);
@@ -1646,8 +1655,13 @@ impl cosmic::Application for App {
                 scrolls = self.under_toast(scrolls);
             }
             let row = widget::container(row)
-                .max_width(PAGE_WIDTH + 32.0)
-                .padding([8, 16, 16, 16]);
+                .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
+                .padding([
+                    theme::spacing().space_xxs,
+                    theme::spacing().space_s,
+                    theme::spacing().space_s,
+                    theme::spacing().space_s,
+                ]);
             widget::column::with_children(vec![scrolls, widget::container(row).center_x(Length::Fill).into()]).into()
         } else {
             scrolls.into()
@@ -1660,11 +1674,11 @@ impl cosmic::Application for App {
 fn centered<'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     widget::container(
         widget::column::with_children(children)
-            .spacing(20)
+            .spacing(theme::spacing().space_s)
             .max_width(460)
             .align_x(Alignment::Center),
     )
-    .padding([72, 0, 0, 0])
+    .padding([theme::spacing().space_xxl, 0, 0, 0])
     .center_x(Length::Fill)
     .into()
 }
@@ -1701,7 +1715,7 @@ impl App {
             widget::text::title3("Which display looks right to you?").into(),
             centered_text("You will adjust the other one until it looks the same."),
             widget::column::with_children(choices.collect::<Vec<_>>())
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_x(Alignment::Center)
                 .into(),
         ])
@@ -1729,11 +1743,11 @@ impl App {
         // With the sliders up, the drawing of the desk would push them out of sight.
         if compare.is_ready() {
             let controls = widget::column::with_children(compare.page())
-                .spacing(16)
+                .spacing(theme::spacing().space_s)
                 .align_x(Alignment::Center);
             return widget::container(controls)
                 .center_x(Length::Fill)
-                .padding([8, 0, 0, 0])
+                .padding([theme::spacing().space_xxs, 0, 0, 0])
                 .into();
         }
         let mut parts = vec![self.desk(None, art::Screen::Picture)];
@@ -1793,7 +1807,7 @@ impl App {
                     .add(
                         ui::item::builder("Interrupted calibration")
                             .description(names.join(" and "))
-                            .control(widget::row::with_children(buttons).spacing(8)),
+                            .control(widget::row::with_children(buttons).spacing(theme::spacing().space_xxs)),
                     )
                     .into(),
             );
@@ -1878,17 +1892,19 @@ impl App {
                     .width(Length::Fill);
                 let card = widget::container(card).max_width(art::CARD.0);
                 widget::column::with_children(vec![card.into(), label.into()])
-                    .spacing(6)
+                    .spacing(theme::spacing().space_xxs)
                     .align_x(Alignment::Center)
                     .width(Length::Fill)
                     .into()
             });
         let goals = widget::column::with_children(vec![
             widget::text::heading("Calibrate for").into(),
-            widget::row::with_children(cards.collect::<Vec<_>>()).spacing(12).into(),
+            widget::row::with_children(cards.collect::<Vec<_>>())
+                .spacing(theme::spacing().space_xs)
+                .into(),
             centered_text(words::goal_detail(s.goal)),
         ])
-        .spacing(12)
+        .spacing(theme::spacing().space_xs)
         .align_x(Alignment::Center)
         .width(Length::Fill);
         let chosen = s.target().luminance;
@@ -1958,7 +1974,7 @@ impl App {
                 );
             }
             let controls = widget::row::with_children(buttons)
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_y(Alignment::Center);
             section = section.add(
                 ui::item::builder(d.plan.sized_name())
@@ -2012,7 +2028,7 @@ impl App {
                 .iter()
                 .map(|l| widget::text::caption(format!("•  {l}")).into())
                 .collect();
-            section = section.add(widget::column::with_children(lines).spacing(4));
+            section = section.add(widget::column::with_children(lines).spacing(theme::spacing().space_xxxs));
         }
         section.into()
     }
@@ -2036,7 +2052,7 @@ impl App {
                 widget::tooltip::Position::Top,
             );
             let controls = widget::row::with_children(vec![this, remove.into()])
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_y(Alignment::Center);
             section = section.add(
                 ui::item::builder(setup.name.as_str())
@@ -2068,7 +2084,7 @@ impl App {
         let now = ui::item::builder("Save how the displays are set now")
             .description("Brightness and color, to come back to later");
         section
-            .add(now.control(controls.spacing(8).align_y(Alignment::Center)))
+            .add(now.control(controls.spacing(theme::spacing().space_xxs).align_y(Alignment::Center)))
             .into()
     }
 
@@ -2160,7 +2176,7 @@ impl App {
             );
         }
         widget::row::with_children(row)
-            .spacing(8)
+            .spacing(theme::spacing().space_xxs)
             .align_y(Alignment::Center)
             .into()
     }
@@ -2276,7 +2292,7 @@ impl App {
             });
             let head: Element<'_, Message> = widget::text::body("History").into();
             let rows: Vec<Element<'_, Message>> = std::iter::once(head).chain(lines).collect();
-            section = section.add(widget::column::with_children(rows).spacing(6));
+            section = section.add(widget::column::with_children(rows).spacing(theme::spacing().space_xxs));
         }
         if !d.history.is_empty() {
             section = section.add(ui::item(
@@ -2319,7 +2335,7 @@ impl App {
                 widget::button::text("Cancel").on_press(Message::Cancel).into(),
                 start.on_press(Message::WarmedUp).into(),
             ])
-            .spacing(8)
+            .spacing(theme::spacing().space_xxs)
             .into(),
         ])
     }
@@ -2342,7 +2358,7 @@ impl App {
                 widget::button::standard("Cancel").on_press(Message::Cancel).into(),
                 go.on_press(Message::Command(Command::Continue)).into(),
             ])
-            .spacing(8)
+            .spacing(theme::spacing().space_xxs)
             .into(),
         );
         run_page(parts)
@@ -2402,7 +2418,11 @@ impl App {
                 row.push(over.on_press(Message::Command(Command::StartOver)).into());
             }
             row.push(start.on_press(Message::Command(Command::Continue)).into());
-            parts.push(widget::row::with_children(row).spacing(8).into());
+            parts.push(
+                widget::row::with_children(row)
+                    .spacing(theme::spacing().space_xxs)
+                    .into(),
+            );
             return run_page(parts);
         }
         if self.working_on.len() > 1 {
@@ -2441,7 +2461,11 @@ impl App {
                 row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
             }
             row.push(done.on_press(Message::Command(Command::Continue)).into());
-            parts.push(widget::row::with_children(row).spacing(8).into());
+            parts.push(
+                widget::row::with_children(row)
+                    .spacing(theme::spacing().space_xxs)
+                    .into(),
+            );
         } else {
             let now = Instant::now();
             parts.push(bar(progress.map_or(0.0, |p| p.fraction(now))));
@@ -2455,13 +2479,13 @@ impl App {
 /// The desk drawing at full width, with the rest in a narrow column under it.
 fn run_page(mut parts: Vec<Element<'_, Message>>) -> Element<'_, Message> {
     let rest = widget::column::with_children(parts.split_off(1))
-        .spacing(16)
+        .spacing(theme::spacing().space_s)
         .max_width(460)
         .align_x(Alignment::Center);
     parts.push(widget::container(rest).center_x(Length::Fill).into());
     widget::column::with_children(parts)
-        .spacing(24)
-        .padding([16, 0, 0, 0])
+        .spacing(theme::spacing().space_m)
+        .padding([theme::spacing().space_s, 0, 0, 0])
         .into()
 }
 
@@ -2480,12 +2504,14 @@ fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
             widget::text::body(name).width(96).into(),
             bar((0.5 + (value - 1.0) * zoom / 2.0) as f32),
         ])
-        .spacing(12)
+        .spacing(theme::spacing().space_xs)
         .align_y(Alignment::Center)
         .into()
     })
     .collect();
-    widget::column::with_children(rows).spacing(10).into()
+    widget::column::with_children(rows)
+        .spacing(theme::spacing().space_xs)
+        .into()
 }
 
 #[cfg(test)]

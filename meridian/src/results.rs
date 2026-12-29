@@ -109,7 +109,9 @@ pub fn buttons(results: &Results) -> Element<'_, Message> {
             row.push(widget::button::suggested("Done").on_press(Message::Dismiss).into());
         }
     }
-    widget::row::with_children(row).spacing(8).into()
+    widget::row::with_children(row)
+        .spacing(theme::spacing().space_xxs)
+        .into()
 }
 
 /// `picked` is the goal chosen in the window now.
@@ -173,7 +175,7 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
             widget::text::caption(label).into(),
             swatch(words::swatch(white, &r.target)),
         ])
-        .spacing(4)
+        .spacing(theme::spacing().space_xxxs)
         .align_x(Alignment::Center)
         .into()
     };
@@ -196,13 +198,15 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
         say("Some colors are still visibly off.".into());
     }
     widget::row::with_children(vec![
-        widget::row::with_children(whites).spacing(8).into(),
+        widget::row::with_children(whites)
+            .spacing(theme::spacing().space_xxs)
+            .into(),
         widget::column::with_children(told)
-            .spacing(4)
+            .spacing(theme::spacing().space_xxxs)
             .width(Length::Fill)
             .into(),
     ])
-    .spacing(16)
+    .spacing(theme::spacing().space_s)
     .align_y(Alignment::Center)
     .into()
 }
@@ -218,7 +222,10 @@ fn profile_section<'a>(at: usize, name: &str, r: &Record) -> Element<'a, Message
     ];
     ui::section()
         .add(widget::text::body(format!("Profile: {title}")))
-        .add(widget::container(widget::row::with_children(buttons).spacing(8)).align_right(Length::Fill))
+        .add(
+            widget::container(widget::row::with_children(buttons).spacing(theme::spacing().space_xxs))
+                .align_right(Length::Fill),
+        )
         .into()
 }
 
@@ -241,8 +248,8 @@ fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a,
         });
         colors.push(
             widget::flex_row(chips.collect())
-                .row_spacing(8)
-                .column_spacing(8)
+                .row_spacing(theme::spacing().space_xxs)
+                .column_spacing(theme::spacing().space_xxs)
                 .into(),
         );
         colors.push(
@@ -256,7 +263,11 @@ fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a,
     }
     ui::section()
         .title(name)
-        .add(widget::column::with_children(colors).spacing(10).width(Length::Fill))
+        .add(
+            widget::column::with_children(colors)
+                .spacing(theme::spacing().space_xs)
+                .width(Length::Fill),
+        )
         .into()
 }
 
@@ -295,7 +306,7 @@ fn range_section<'a>(ranges: &Handle, results: &'a Results) -> Element<'a, Messa
             ])
             .into(),
         ])
-        .spacing(10)
+        .spacing(theme::spacing().space_xs)
         .into()
     };
     let mut keys: Vec<Element<'_, Message>> = Vec::new();
@@ -316,11 +327,11 @@ fn range_section<'a>(ranges: &Handle, results: &'a Results) -> Element<'a, Messa
     let row = widget::row::with_children(vec![
         picture.into(),
         widget::column::with_children(keys)
-            .spacing(14)
+            .spacing(theme::spacing().space_xs)
             .width(Length::Fill)
             .into(),
     ])
-    .spacing(20)
+    .spacing(theme::spacing().space_s)
     .align_y(Alignment::Center);
     ui::section().title("Color range").add(row).into()
 }

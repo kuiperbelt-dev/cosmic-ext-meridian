@@ -196,31 +196,33 @@ impl Compare {
         let (beside, moving) = (self.beside.desk, self.ready.and_then(|(i, _)| self.moving[i].desk));
         let (card, (x, y)) = if self.covers[1].as_ref().is_some_and(|(cover, _)| *cover == id) {
             let controls = widget::column::with_children([Some(self.controls()), self.buttons()].into_iter().flatten());
-            let controls = controls.spacing(14).width(Length::Fixed(480.0));
+            let controls = controls.spacing(theme::spacing().space_xs).width(Length::Fixed(480.0));
             (Element::from(controls), away(moving, beside))
         } else {
             let this = widget::row::with_children(vec![
                 widget::text::body("This one looks right. Match the other one to it.").into(),
                 widget::button::standard("Undo").on_press(Message::Cancel).into(),
             ]);
-            let this = this.spacing(16).align_y(Alignment::Center);
+            let this = this.spacing(theme::spacing().space_s).align_y(Alignment::Center);
             (this.into(), away(beside, moving))
         };
-        let card = widget::container(card).padding(20).class(theme::Container::custom(|_| {
-            let light = Color::from_rgb8(0xf2, 0xf2, 0xf2);
-            widget::container::Style {
-                text_color: Some(light),
-                icon_color: Some(light),
-                background: Some(Background::Color(Color::from_rgb8(0x1c, 0x1c, 0x1e))),
-                border: Border {
-                    radius: 12.0.into(),
-                    ..Border::default()
-                },
-                ..widget::container::Style::default()
-            }
-        }));
         let card = widget::container(card)
-            .padding(32)
+            .padding(theme::spacing().space_m)
+            .class(theme::Container::custom(|_| {
+                let light = Color::from_rgb8(0xf2, 0xf2, 0xf2);
+                widget::container::Style {
+                    text_color: Some(light),
+                    icon_color: Some(light),
+                    background: Some(Background::Color(Color::from_rgb8(0x1c, 0x1c, 0x1e))),
+                    border: Border {
+                        radius: 12.0.into(),
+                        ..Border::default()
+                    },
+                    ..widget::container::Style::default()
+                }
+            }));
+        let card = widget::container(card)
+            .padding(theme::spacing().space_l)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(x)
@@ -277,7 +279,11 @@ impl Compare {
             vec![widget::text::title4(format!("Make this look like the {}", self.beside.sized_name())).into()];
         // They change what covers the displays, so in the window there is nothing for them to do.
         if self.covers[1].is_some() {
-            card.push(widget::row::with_children(Vec::from(shows)).spacing(8).into());
+            card.push(
+                widget::row::with_children(Vec::from(shows))
+                    .spacing(theme::spacing().space_xxs)
+                    .into(),
+            );
         }
         card.extend(self.note.as_deref().map(|note| widget::warning(note).into()));
         if self.color {
@@ -302,7 +308,7 @@ impl Compare {
             .into(),
         );
         widget::column::with_children(card)
-            .spacing(14)
+            .spacing(theme::spacing().space_xs)
             .width(Length::Fixed(480.0))
             .into()
     }
@@ -326,7 +332,7 @@ impl Compare {
             keep.on_press(press(Press::Keep)).into()
         });
         let row = widget::row::with_children(buttons)
-            .spacing(8)
+            .spacing(theme::spacing().space_xxs)
             .align_y(Alignment::Center);
         Some(row.into())
     }
@@ -349,7 +355,7 @@ fn row<'a>(less: &'a str, more: &'a str, slider: Element<'a, Message>) -> Elemen
         slider,
         widget::text::body(more).width(64).into(),
     ])
-    .spacing(12)
+    .spacing(theme::spacing().space_xs)
     .align_y(Alignment::Center)
     .into()
 }
