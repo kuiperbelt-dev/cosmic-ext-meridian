@@ -31,7 +31,15 @@ If you'd rather not add it, download the `.deb` from the [releases page](https:/
 sudo apt install ./cosmic-ext-meridian_*_amd64.deb
 ```
 
-It's for Pop!_OS, Ubuntu 24.04 or newer, and Debian 13, on 64-bit Intel and AMD processors. Meridian needs COSMIC. If it can't adjust your monitors right after installing, restart the computer once.
+On Fedora:
+
+```sh
+sudo curl -Lo /etc/yum.repos.d/kuiperbelt.repo \
+  https://dnf.kuiperbelt.dev/kuiperbelt.repo
+sudo dnf install cosmic-ext-meridian
+```
+
+It's for Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Meridian needs COSMIC. If it can't adjust your monitors right after installing, restart the computer once.
 
 You also need:
 
