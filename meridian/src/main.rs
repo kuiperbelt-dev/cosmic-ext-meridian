@@ -1725,6 +1725,8 @@ impl App {
     fn kept_row(&self) -> Option<Element<'_, Message>> {
         match &self.page {
             Page::Home => Some(self.calibrate_row()),
+            Page::WarmUp(_) => Some(self.warm_up_buttons()),
+            Page::Running { step, .. } => Some(run_buttons(step)),
             Page::ChooseByEye => {
                 let cancel = widget::button::text("Cancel").on_press(Message::Cancel);
                 let row = widget::row::with_children(vec![widget::space::horizontal().into(), cancel.into()]);
@@ -1734,6 +1736,18 @@ impl App {
             Page::Results(results) => Some(results::buttons(results)),
             _ => None,
         }
+    }
+
+    fn warm_up_buttons(&self) -> Element<'_, Message> {
+        let start = widget::button::suggested(if self.warm_up_left().is_zero() {
+            "Continue"
+        } else {
+            "They have been on for a while"
+        });
+        button_row(vec![
+            widget::button::text("Cancel").on_press(Message::Cancel).into(),
+            start.on_press(Message::WarmedUp).into(),
+        ])
     }
 
     fn comparing<'a>(&'a self, compare: &'a Compare) -> Element<'a, Message> {
@@ -2318,25 +2332,13 @@ impl App {
 
     fn warm_up(&self) -> Element<'_, Message> {
         let left = self.warm_up_left();
-        let ready = left.is_zero();
         let seconds = left.as_secs();
-        let start = widget::button::suggested(if ready {
-            "Continue"
-        } else {
-            "They have been on for a while"
-        });
         centered(vec![
             widget::text::title2("Let your displays warm up").into(),
             centered_text("Colors shift for the first 15 minutes after a display turns on."),
             widget::text::title1(format!("{}:{:02}", seconds / 60, seconds % 60)).into(),
             centered_text(self.time_after_warm_up()),
             bar(1.0 - left.as_secs_f32() / WARM_UP.as_secs_f32()),
-            widget::row::with_children(vec![
-                widget::button::text("Cancel").on_press(Message::Cancel).into(),
-                start.on_press(Message::WarmedUp).into(),
-            ])
-            .spacing(theme::spacing().space_xxs)
-            .into(),
         ])
     }
 
@@ -2352,15 +2354,6 @@ impl App {
             Zeroing::Dial => "Turn its dial to the calibration mark.".to_string(),
             Zeroing::Other(words) => words.clone(),
         }));
-        let go = widget::button::suggested("Continue");
-        parts.push(
-            widget::row::with_children(vec![
-                widget::button::standard("Cancel").on_press(Message::Cancel).into(),
-                go.on_press(Message::Command(Command::Continue)).into(),
-            ])
-            .spacing(theme::spacing().space_xxs)
-            .into(),
-        );
         run_page(parts)
     }
 
@@ -2406,23 +2399,6 @@ impl App {
                     words::about_minutes(self.run_time)
                 )));
             }
-            let changed = *trouble == Some(Trouble::Changed);
-            let start = widget::button::suggested(match (changed, again) {
-                (true, _) => "Try again",
-                (false, true) => "Continue",
-                (false, false) => "The meter is in place. Start",
-            });
-            let mut row = vec![widget::button::standard("Cancel").on_press(Message::Cancel).into()];
-            if changed {
-                let over = widget::button::standard("Measure this display again");
-                row.push(over.on_press(Message::Command(Command::StartOver)).into());
-            }
-            row.push(start.on_press(Message::Command(Command::Continue)).into());
-            parts.push(
-                widget::row::with_children(row)
-                    .spacing(theme::spacing().space_xxs)
-                    .into(),
-            );
             return run_page(parts);
         }
         if self.working_on.len() > 1 {
@@ -2454,26 +2430,56 @@ impl App {
                     widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into(),
                 );
             }
-            let done = widget::button::suggested("Continue");
-            let mut row: Vec<Element<'_, Message>> = Vec::new();
-            if *colors {
-                let none = widget::button::standard("No color controls");
-                row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
-            }
-            row.push(done.on_press(Message::Command(Command::Continue)).into());
-            parts.push(
-                widget::row::with_children(row)
-                    .spacing(theme::spacing().space_xxs)
-                    .into(),
-            );
         } else {
             let now = Instant::now();
             parts.push(bar(progress.map_or(0.0, |p| p.fraction(now))));
             parts.push(centered_text(progress.map_or(String::new(), |p| p.left_words(now))));
         }
-        parts.push(widget::button::standard("Cancel").on_press(Message::Cancel).into());
         run_page(parts)
     }
+}
+
+fn button_row(buttons: Vec<Element<'_, Message>>) -> Element<'_, Message> {
+    widget::row::with_children(buttons)
+        .spacing(theme::spacing().space_xxs)
+        .into()
+}
+
+/// What can be pressed at a step of a run.
+fn run_buttons<'a>(step: &Step) -> Element<'a, Message> {
+    let cancel = widget::button::standard("Cancel").on_press(Message::Cancel);
+    let next = |label| widget::button::suggested(label).on_press(Message::Command(Command::Continue));
+    let mut row: Vec<Element<'a, Message>> = Vec::new();
+    match step {
+        Step::Zero { .. } => row.extend([cancel.into(), next("Continue").into()]),
+        Step::Place { trouble } => {
+            let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost | Trouble::Changed));
+            let changed = *trouble == Some(Trouble::Changed);
+            row.push(cancel.into());
+            if changed {
+                let over = widget::button::standard("Measure this display again");
+                row.push(over.on_press(Message::Command(Command::StartOver)).into());
+            }
+            row.push(
+                next(match (changed, again) {
+                    (true, _) => "Try again",
+                    (false, true) => "Continue",
+                    (false, false) => "The meter is in place. Start",
+                })
+                .into(),
+            );
+        }
+        Step::Guide { colors, .. } => {
+            row.push(cancel.into());
+            if *colors {
+                let none = widget::button::standard("No color controls");
+                row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
+            }
+            row.push(next("Continue").into());
+        }
+        _ => row.push(cancel.into()),
+    }
+    button_row(row)
 }
 
 /// The desk drawing at full width, with the rest in a narrow column under it.
