@@ -1609,62 +1609,48 @@ impl cosmic::Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let page = match &self.page {
-            Page::Home => self.home(),
-            Page::WarmUp(_) => self.warm_up(),
-            Page::Running {
-                display,
-                step,
-                progress,
-            } => self.running(*display, step, progress.as_ref()),
-            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
-            Page::ChooseByEye => self.choose_by_eye(),
-            Page::Comparing(compare) => self.comparing(compare),
-            Page::Ending(what) => ending(what),
-        };
-        // Home places it below the row about an interrupted run.
-        let notice = match &self.page {
-            Page::Running { .. } | Page::Results(_) => self.notice.as_deref(),
-            _ => None,
-        };
-        let notice = notice.map(|n| widget::warning(n).on_close(Message::CloseWarning).into());
-        let kept = self.kept_row();
-        let page = widget::column::with_children(notice.into_iter().chain([page]))
-            .spacing(12)
-            .max_width(PAGE_WIDTH + 32.0)
-            .padding([0, 16, if kept.is_some() { 8 } else { 24 }, 16]);
-        // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
-        let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
-            .on_show(|_| Message::PageShown);
-        let scrolls = widget::scrollable(page)
-            .id(PAGE.clone())
-            .on_scroll(|v| Message::Scrolled(v.absolute_offset()));
-        let content: Element<'_, Message> = if let Some(row) = kept {
-            let mut scrolls: Element<'_, Message> = scrolls.height(Length::Fill).into();
+        let content: Element<'_, Message> = if matches!(self.page, Page::WarmUp(_) | Page::Running { .. }) {
+            // The buttons sit under the text, and stay at the bottom of a window too low for both.
+            cosmic::iced::widget::responsive(move |size| {
+                let space = theme::spacing();
+                let row_height = f32::from(space.space_xxs + space.space_l + space.space_s);
+                let page = widget::container(self.scrolled_page()).max_height((size.height - row_height).max(0.0));
+                widget::column::with_children(std::iter::once(page.into()).chain(self.kept_row().map(bottom_row)))
+                    .into()
+            })
+            .into()
+        } else if let Some(row) = self.kept_row() {
+            let mut scrolls: Element<'_, Message> = self.scrolled_page().height(Length::Fill).into();
             // The pages that delete something.
             if matches!(self.page, Page::Home | Page::Results(_)) {
                 scrolls = self.under_toast(scrolls);
             }
-            let row = widget::container(row)
-                .max_width(PAGE_WIDTH + 32.0)
-                .padding([8, 16, 16, 16]);
-            widget::column::with_children(vec![scrolls, widget::container(row).center_x(Length::Fill).into()]).into()
+            widget::column::with_children(vec![scrolls, bottom_row(row)]).into()
         } else {
-            scrolls.into()
+            self.scrolled_page().into()
         };
         keys::space_presses(content)
     }
 }
 
 /// A single step: large, centered, nothing else on the page.
+/// The buttons of a page, under what scrolls.
+fn bottom_row(row: Element<'_, Message>) -> Element<'_, Message> {
+    let space = theme::spacing();
+    let row = widget::container(row)
+        .max_width(PAGE_WIDTH + 2.0 * f32::from(space.space_s))
+        .padding([space.space_xxs, space.space_s, space.space_s, space.space_s]);
+    widget::container(row).center_x(Length::Fill).into()
+}
+
 fn centered<'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     widget::container(
         widget::column::with_children(children)
-            .spacing(20)
+            .spacing(theme::spacing().space_s)
             .max_width(460)
             .align_x(Alignment::Center),
     )
-    .padding([72, 0, 0, 0])
+    .padding([theme::spacing().space_xxl, 0, 0, 0])
     .center_x(Length::Fill)
     .into()
 }
@@ -1701,16 +1687,60 @@ impl App {
             widget::text::title3("Which display looks right to you?").into(),
             centered_text("You will adjust the other one until it looks the same."),
             widget::column::with_children(choices.collect::<Vec<_>>())
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_x(Alignment::Center)
                 .into(),
         ])
     }
 
     /// The row a page keeps in sight below what scrolls, if it has one.
+    /// The page itself, which scrolls when the window cannot hold it.
+    fn scrolled_page(&self) -> cosmic::iced::widget::Scrollable<'_, Message, cosmic::Theme> {
+        let page = match &self.page {
+            Page::Home => self.home(),
+            Page::WarmUp(_) => self.warm_up(),
+            Page::Running {
+                display,
+                step,
+                progress,
+            } => self.running(*display, step, progress.as_ref()),
+            Page::Results(results) => results::view(results, self.expert, self.settings.goal),
+            Page::ChooseByEye => self.choose_by_eye(),
+            Page::Comparing(compare) => self.comparing(compare),
+            Page::Ending(what) => ending(what),
+        };
+        // Home places it below the row about an interrupted run.
+        let notice = match &self.page {
+            Page::Running { .. } | Page::Results(_) => self.notice.as_deref(),
+            _ => None,
+        };
+        let notice = notice.map(|n| widget::warning(n).on_close(Message::CloseWarning).into());
+        let page = widget::column::with_children(notice.into_iter().chain([page]))
+            .spacing(theme::spacing().space_xs)
+            .max_width(PAGE_WIDTH + 2.0 * f32::from(theme::spacing().space_s))
+            .padding([
+                0,
+                theme::spacing().space_s,
+                if self.kept_row().is_some() {
+                    theme::spacing().space_xxs
+                } else {
+                    theme::spacing().space_m
+                },
+                theme::spacing().space_s,
+            ]);
+        // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
+        let page = cosmic::iced::widget::sensor(widget::container(page).center_x(Length::Fill))
+            .on_show(|_| Message::PageShown);
+        widget::scrollable(page)
+            .id(PAGE.clone())
+            .on_scroll(|v| Message::Scrolled(v.absolute_offset()))
+    }
+
     fn kept_row(&self) -> Option<Element<'_, Message>> {
         match &self.page {
             Page::Home => Some(self.calibrate_row()),
+            Page::WarmUp(_) => Some(self.warm_up_buttons()),
+            Page::Running { step, .. } => Some(run_buttons(step)),
             Page::ChooseByEye => {
                 let cancel = widget::button::text("Cancel").on_press(Message::Cancel);
                 let row = widget::row::with_children(vec![widget::space::horizontal().into(), cancel.into()]);
@@ -1722,6 +1752,18 @@ impl App {
         }
     }
 
+    fn warm_up_buttons(&self) -> Element<'_, Message> {
+        let start = widget::button::suggested(if self.warm_up_left().is_zero() {
+            "Continue"
+        } else {
+            "They have been on for a while"
+        });
+        button_row(vec![
+            widget::button::text("Cancel").on_press(Message::Cancel).into(),
+            start.on_press(Message::WarmedUp).into(),
+        ])
+    }
+
     fn comparing<'a>(&'a self, compare: &'a Compare) -> Element<'a, Message> {
         if let Some(what) = compare.ending {
             return ending(what);
@@ -1729,11 +1771,11 @@ impl App {
         // With the sliders up, the drawing of the desk would push them out of sight.
         if compare.is_ready() {
             let controls = widget::column::with_children(compare.page())
-                .spacing(16)
+                .spacing(theme::spacing().space_s)
                 .align_x(Alignment::Center);
             return widget::container(controls)
                 .center_x(Length::Fill)
-                .padding([8, 0, 0, 0])
+                .padding([theme::spacing().space_xxs, 0, 0, 0])
                 .into();
         }
         let mut parts = vec![self.desk(None, art::Screen::Picture)];
@@ -1793,7 +1835,7 @@ impl App {
                     .add(
                         ui::item::builder("Interrupted calibration")
                             .description(names.join(" and "))
-                            .control(widget::row::with_children(buttons).spacing(8)),
+                            .control(widget::row::with_children(buttons).spacing(theme::spacing().space_xxs)),
                     )
                     .into(),
             );
@@ -1878,17 +1920,19 @@ impl App {
                     .width(Length::Fill);
                 let card = widget::container(card).max_width(art::CARD.0);
                 widget::column::with_children(vec![card.into(), label.into()])
-                    .spacing(6)
+                    .spacing(theme::spacing().space_xxs)
                     .align_x(Alignment::Center)
                     .width(Length::Fill)
                     .into()
             });
         let goals = widget::column::with_children(vec![
             widget::text::heading("Calibrate for").into(),
-            widget::row::with_children(cards.collect::<Vec<_>>()).spacing(12).into(),
+            widget::row::with_children(cards.collect::<Vec<_>>())
+                .spacing(theme::spacing().space_xs)
+                .into(),
             centered_text(words::goal_detail(s.goal)),
         ])
-        .spacing(12)
+        .spacing(theme::spacing().space_xs)
         .align_x(Alignment::Center)
         .width(Length::Fill);
         let chosen = s.target().luminance;
@@ -1958,7 +2002,7 @@ impl App {
                 );
             }
             let controls = widget::row::with_children(buttons)
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_y(Alignment::Center);
             section = section.add(
                 ui::item::builder(d.plan.sized_name())
@@ -2012,7 +2056,7 @@ impl App {
                 .iter()
                 .map(|l| widget::text::caption(format!("•  {l}")).into())
                 .collect();
-            section = section.add(widget::column::with_children(lines).spacing(4));
+            section = section.add(widget::column::with_children(lines).spacing(theme::spacing().space_xxxs));
         }
         section.into()
     }
@@ -2036,7 +2080,7 @@ impl App {
                 widget::tooltip::Position::Top,
             );
             let controls = widget::row::with_children(vec![this, remove.into()])
-                .spacing(8)
+                .spacing(theme::spacing().space_xxs)
                 .align_y(Alignment::Center);
             section = section.add(
                 ui::item::builder(setup.name.as_str())
@@ -2068,7 +2112,7 @@ impl App {
         let now = ui::item::builder("Save how the displays are set now")
             .description("Brightness and color, to come back to later");
         section
-            .add(now.control(controls.spacing(8).align_y(Alignment::Center)))
+            .add(now.control(controls.spacing(theme::spacing().space_xxs).align_y(Alignment::Center)))
             .into()
     }
 
@@ -2160,7 +2204,7 @@ impl App {
             );
         }
         widget::row::with_children(row)
-            .spacing(8)
+            .spacing(theme::spacing().space_xxs)
             .align_y(Alignment::Center)
             .into()
     }
@@ -2276,7 +2320,7 @@ impl App {
             });
             let head: Element<'_, Message> = widget::text::body("History").into();
             let rows: Vec<Element<'_, Message>> = std::iter::once(head).chain(lines).collect();
-            section = section.add(widget::column::with_children(rows).spacing(6));
+            section = section.add(widget::column::with_children(rows).spacing(theme::spacing().space_xxs));
         }
         if !d.history.is_empty() {
             section = section.add(ui::item(
@@ -2302,25 +2346,13 @@ impl App {
 
     fn warm_up(&self) -> Element<'_, Message> {
         let left = self.warm_up_left();
-        let ready = left.is_zero();
         let seconds = left.as_secs();
-        let start = widget::button::suggested(if ready {
-            "Continue"
-        } else {
-            "They have been on for a while"
-        });
         centered(vec![
             widget::text::title2("Let your displays warm up").into(),
             centered_text("Colors shift for the first 15 minutes after a display turns on."),
             widget::text::title1(format!("{}:{:02}", seconds / 60, seconds % 60)).into(),
             centered_text(self.time_after_warm_up()),
             bar(1.0 - left.as_secs_f32() / WARM_UP.as_secs_f32()),
-            widget::row::with_children(vec![
-                widget::button::text("Cancel").on_press(Message::Cancel).into(),
-                start.on_press(Message::WarmedUp).into(),
-            ])
-            .spacing(8)
-            .into(),
         ])
     }
 
@@ -2336,15 +2368,6 @@ impl App {
             Zeroing::Dial => "Turn its dial to the calibration mark.".to_string(),
             Zeroing::Other(words) => words.clone(),
         }));
-        let go = widget::button::suggested("Continue");
-        parts.push(
-            widget::row::with_children(vec![
-                widget::button::standard("Cancel").on_press(Message::Cancel).into(),
-                go.on_press(Message::Command(Command::Continue)).into(),
-            ])
-            .spacing(8)
-            .into(),
-        );
         run_page(parts)
     }
 
@@ -2390,19 +2413,6 @@ impl App {
                     words::about_minutes(self.run_time)
                 )));
             }
-            let changed = *trouble == Some(Trouble::Changed);
-            let start = widget::button::suggested(match (changed, again) {
-                (true, _) => "Try again",
-                (false, true) => "Continue",
-                (false, false) => "The meter is in place. Start",
-            });
-            let mut row = vec![widget::button::standard("Cancel").on_press(Message::Cancel).into()];
-            if changed {
-                let over = widget::button::standard("Measure this display again");
-                row.push(over.on_press(Message::Command(Command::StartOver)).into());
-            }
-            row.push(start.on_press(Message::Command(Command::Continue)).into());
-            parts.push(widget::row::with_children(row).spacing(8).into());
             return run_page(parts);
         }
         if self.working_on.len() > 1 {
@@ -2434,34 +2444,68 @@ impl App {
                     widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into(),
                 );
             }
-            let done = widget::button::suggested("Continue");
-            let mut row: Vec<Element<'_, Message>> = Vec::new();
-            if *colors {
-                let none = widget::button::standard("No color controls");
-                row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
-            }
-            row.push(done.on_press(Message::Command(Command::Continue)).into());
-            parts.push(widget::row::with_children(row).spacing(8).into());
         } else {
             let now = Instant::now();
             parts.push(bar(progress.map_or(0.0, |p| p.fraction(now))));
             parts.push(centered_text(progress.map_or(String::new(), |p| p.left_words(now))));
         }
-        parts.push(widget::button::standard("Cancel").on_press(Message::Cancel).into());
         run_page(parts)
     }
+}
+
+fn button_row(buttons: Vec<Element<'_, Message>>) -> Element<'_, Message> {
+    widget::row::with_children(buttons)
+        .spacing(theme::spacing().space_xxs)
+        .into()
+}
+
+/// What can be pressed at a step of a run.
+fn run_buttons<'a>(step: &Step) -> Element<'a, Message> {
+    let cancel = widget::button::standard("Cancel").on_press(Message::Cancel);
+    let next = |label| widget::button::suggested(label).on_press(Message::Command(Command::Continue));
+    let mut row: Vec<Element<'a, Message>> = Vec::new();
+    match step {
+        Step::Zero { .. } => row.extend([cancel.into(), next("Continue").into()]),
+        Step::Place { trouble } => {
+            let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost | Trouble::Changed));
+            let changed = *trouble == Some(Trouble::Changed);
+            row.push(cancel.into());
+            if changed {
+                let over = widget::button::standard("Measure this display again");
+                row.push(over.on_press(Message::Command(Command::StartOver)).into());
+            }
+            row.push(
+                next(match (changed, again) {
+                    (true, _) => "Try again",
+                    (false, true) => "Continue",
+                    (false, false) => "The meter is in place. Start",
+                })
+                .into(),
+            );
+        }
+        Step::Guide { colors, .. } => {
+            row.push(cancel.into());
+            if *colors {
+                let none = widget::button::standard("No color controls");
+                row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
+            }
+            row.push(next("Continue").into());
+        }
+        _ => row.push(cancel.into()),
+    }
+    button_row(row)
 }
 
 /// The desk drawing at full width, with the rest in a narrow column under it.
 fn run_page(mut parts: Vec<Element<'_, Message>>) -> Element<'_, Message> {
     let rest = widget::column::with_children(parts.split_off(1))
-        .spacing(16)
+        .spacing(theme::spacing().space_s)
         .max_width(460)
         .align_x(Alignment::Center);
     parts.push(widget::container(rest).center_x(Length::Fill).into());
     widget::column::with_children(parts)
-        .spacing(24)
-        .padding([16, 0, 0, 0])
+        .spacing(theme::spacing().space_m)
+        .padding([theme::spacing().space_s, 0, 0, 0])
         .into()
 }
 
@@ -2480,12 +2524,14 @@ fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
             widget::text::body(name).width(96).into(),
             bar((0.5 + (value - 1.0) * zoom / 2.0) as f32),
         ])
-        .spacing(12)
+        .spacing(theme::spacing().space_xs)
         .align_y(Alignment::Center)
         .into()
     })
     .collect();
-    widget::column::with_children(rows).spacing(10).into()
+    widget::column::with_children(rows)
+        .spacing(theme::spacing().space_xs)
+        .into()
 }
 
 #[cfg(test)]
