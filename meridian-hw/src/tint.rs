@@ -61,11 +61,8 @@ pub fn check(ramps: &mut dyn Ramps, name: &str) -> Tint {
         Ok(_) => Tint::Tinted(format!(
             "{name} is tinted by Night Light or another color tool. Turn it off to measure."
         )),
-        Err(e) => {
-            say!(
-                "[{}] meridian: the gamma table of {name} cannot be read: {e}",
-                crate::session::now()
-            );
+        Err(_) => {
+            cosmic_ext_log::warning!("gamma-unreadable", "A display's gamma table cannot be read");
             Tint::Unknown(format!(
                 "Could not check whether {name} is tinted by Night Light or another color tool. \
                  Measuring anyway; the result is wrong if one is on."

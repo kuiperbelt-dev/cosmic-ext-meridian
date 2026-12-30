@@ -4,6 +4,7 @@
 
 - Buttons and spacing follow the density set in COSMIC.
 - Cancel and Start stay in view during a calibration, also in a small window.
+- Problems are written to the system log.
 
 ## 0.1.4 (2026-12-27)
 

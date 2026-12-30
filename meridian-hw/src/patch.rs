@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
@@ -145,8 +145,11 @@ impl PatchScreen {
         };
         let (name, report) = (connector.to_string(), failure.clone());
         let thread = thread::spawn(move || {
-            if let Err(e) = window::move_off(APP_ID, &name) {
-                say!("{:?} cannot move the window off {name}: {e:#}", SystemTime::now());
+            if window::move_off(APP_ID, &name).is_err() {
+                cosmic_ext_log::warning!(
+                    "window-not-moved",
+                    "The pattern window could not be moved to its display"
+                );
             }
             if let Err(e) = run(&name, inbox, keys)
                 && let Ok(mut f) = report.lock()

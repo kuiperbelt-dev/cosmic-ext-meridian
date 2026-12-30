@@ -54,16 +54,16 @@ const WARM_UP: Duration = Duration::from_secs(15 * 60);
 const METERS: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/MANUAL.md#meters");
 
 /// What is in the error for the user to read: its own sentence, or that the disk is full or closed to Meridian.
-/// The whole error goes to the log.
+/// The log gets the kind of the system's error, without its text.
 fn reason(e: &anyhow::Error) -> String {
-    say!("[{}] meridian: {e:#}", meridian_hw::session::now());
+    let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
+    cosmic_ext_log::error!("action-failed", "An action failed: {:?}", io.map(std::io::Error::kind));
     if let Some(Plain(text)) = e.downcast_ref() {
         let mut chars = text.chars();
         let first: String = chars.next().into_iter().flat_map(char::to_uppercase).collect();
         let end = if text.ends_with(['.', '!', '?']) { "" } else { "." };
         return format!("{first}{}{end}", chars.as_str());
     }
-    let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
     io.map_or_else(String::new, |e| disk(e).to_string())
 }
 
@@ -82,7 +82,7 @@ fn not_done(what: &str, why: &str) -> String {
 
 /// [`not_done`] for a file that could not be read or written.
 fn not_saved(what: &str, e: &std::io::Error) -> String {
-    say!("[{}] meridian: {what} {e}", meridian_hw::session::now());
+    cosmic_ext_log::error!("file-failed", "{what} {:?}", e.kind());
     not_done(what, disk(e))
 }
 
@@ -90,7 +90,7 @@ fn not_saved(what: &str, e: &std::io::Error) -> String {
 fn failure(e: &anyhow::Error) -> String {
     let meter = e.is::<MeterError>() || matches!(e.downcast_ref(), Some(AdjustError::Meter(_)));
     if meter {
-        say!("[{}] meridian: {e:#}", meridian_hw::session::now());
+        cosmic_ext_log::error!("meter-failed", "The meter stopped answering");
         "The meter stopped answering. Unplug it, plug it in again and start over.".into()
     } else {
         let why = reason(e);
@@ -128,7 +128,13 @@ fn grayed<M>(button: widget::button::TextButton<'_, M>) -> widget::button::TextB
 static DIALOG_CANCEL: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("dialog-cancel"));
 
 fn main() -> cosmic::iced::Result {
-    let flags = match cli::parse(std::env::args().skip(1)) {
+    let asked = cli::parse(std::env::args().skip(1));
+    if matches!(asked, Ok(cli::Start::Window { .. })) {
+        cosmic_ext_log::start("meridian", env!("CARGO_PKG_VERSION"));
+    } else {
+        cosmic_ext_log::start_quietly("meridian", env!("CARGO_PKG_VERSION"));
+    }
+    let flags = match asked {
         Ok(cli::Start::Window { demo }) => Flags { demo },
         Ok(cli::Start::Help) => {
             answer!("{}", cli::HELP.trim_end());
@@ -364,8 +370,8 @@ fn ask_for_meter() -> Task<Message> {
                 Err("Measuring needs one more part. Install the “argyll” package, then open Meridian again.".into())
             }
             Ok(Err(e)) => Err(not_saved("The meter could not be looked for.", &e)),
-            Err(e) => {
-                say!("[{}] meridian: looking for the meter: {e}", meridian_hw::session::now());
+            Err(_) => {
+                cosmic_ext_log::warning!("meter-look-failed", "Looking for the meter failed");
                 Err("The meter could not be looked for.".into())
             }
         })
@@ -746,7 +752,7 @@ impl App {
         match sent {
             // Waited for elsewhere, so that the window does not.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-            Err(e) => say!("[{}] meridian: no notification: {e}", meridian_hw::session::now()),
+            Err(_) => cosmic_ext_log::warning!("notification-failed", "A notification could not be shown"),
         }
     }
 
@@ -845,7 +851,6 @@ impl App {
                 }
                 Event::Step { .. } => {}
                 Event::Notice(text) => {
-                    say!("[{}] meridian: {text}", meridian_hw::session::now());
                     add_notice(&mut self.notice, &text);
                 }
                 Event::Review(records) => {
@@ -946,7 +951,7 @@ impl App {
                 match found {
                     Ok(meter) => {
                         if meter.is_none() {
-                            say!("[{}] meridian: spotread finds no meter", meridian_hw::session::now());
+                            cosmic_ext_log::debug!("no-meter", "spotread finds no meter");
                         }
                         self.meter = meter;
                         self.meter_error = None;

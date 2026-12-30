@@ -795,7 +795,7 @@ impl Session<'_> {
                 // It may have been unplugged to move it, after it found its zero.
                 Err(e) if (keep || back) && e.is::<MeterError>() => {
                     self.check_cancel()?;
-                    say!("[{}] meridian: {e:#}", now());
+                    cosmic_ext_log::warning!("meter-lost", "The meter stopped answering during a run");
                     trouble = Some(if back { Trouble::Lost } else { Trouble::NoMeter });
                 }
                 Err(e) => return Err(e),
@@ -1049,7 +1049,7 @@ impl Session<'_> {
                 Ok(_) => Trouble::Moved,
                 Err(e) if e.is::<MeterError>() => {
                     self.check_cancel()?;
-                    say!("[{}] meridian: {e:#}", now());
+                    cosmic_ext_log::warning!("meter-lost", "The meter stopped answering during a run");
                     Trouble::Lost
                 }
                 Err(e) => return Err(e),

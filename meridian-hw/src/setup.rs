@@ -157,7 +157,10 @@ pub const BEFORE: &str = "Before calibration";
 pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> Option<String> {
     let all = match load(data) {
         Ok(all) => all,
-        Err(e) => return Some(format!("“{BEFORE}” was not saved: your setups cannot be read ({e}).")),
+        Err(e) => {
+            cosmic_ext_log::warning!("before-not-kept", "The settings from before were not saved: no setups");
+            return Some(format!("“{BEFORE}” was not saved: your setups cannot be read ({e})."));
+        }
     };
     let kept = all.iter().find(|s| s.name == BEFORE).map(|s| &s.displays);
     let missing = displays.iter().filter(|d| kept.is_none_or(|k| !k.contains_key(&d.key)));
@@ -171,9 +174,18 @@ pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> 
     if !states.is_empty()
         && let Err(e) = add(data, Setup::new(BEFORE, states))
     {
+        cosmic_ext_log::warning!(
+            "before-not-kept",
+            "The settings from before were not saved: not written"
+        );
         return Some(format!("“{BEFORE}” was not saved: {e}."));
     }
     (!silent.is_empty()).then(|| {
+        cosmic_ext_log::warning!(
+            "before-incomplete",
+            "Settings of {} display(s) could not be read",
+            silent.len()
+        );
         format!(
             "The settings of the {} could not be read, so they are not in “{BEFORE}”.",
             silent.join(" and the ")
