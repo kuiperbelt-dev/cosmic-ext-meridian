@@ -58,15 +58,10 @@ pub fn is_identity(ramp: &Ramp) -> bool {
 pub fn check(ramps: &mut dyn Ramps, name: &str) -> Tint {
     match ramps.read() {
         Ok(ramp) if is_identity(&ramp) => Tint::Clear,
-        Ok(_) => Tint::Tinted(format!(
-            "{name} is tinted by Night Light or another color tool. Turn it off to measure."
-        )),
+        Ok(_) => Tint::Tinted(fl!("tinted", name = name)),
         Err(_) => {
             cosmic_ext_log::warning!("gamma-unreadable", "A display's gamma table cannot be read");
-            Tint::Unknown(format!(
-                "Could not check whether {name} is tinted by Night Light or another color tool. \
-                 Measuring anyway; the result is wrong if one is on."
-            ))
+            Tint::Unknown(fl!("tint-unknown", name = name))
         }
     }
 }

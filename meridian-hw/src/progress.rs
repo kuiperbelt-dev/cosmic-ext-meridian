@@ -43,8 +43,8 @@ impl Progress {
     /// "About 4 minutes left".
     pub fn left_words(&self, now: Instant) -> String {
         match (self.left(now) / 60.0).ceil() as u64 {
-            0 | 1 => "Less than a minute left".into(),
-            m => format!("About {m} minutes left"),
+            0 | 1 => fl!("less-than-a-minute-left"),
+            m => fl!("minutes-left", minutes = m),
         }
     }
 }

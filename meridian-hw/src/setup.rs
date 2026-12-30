@@ -1,6 +1,6 @@
 //! Named sets of monitor settings, for going from one to another without a new calibration.
 
-use crate::Plain;
+use crate::{Plain, words};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -159,7 +159,8 @@ pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> 
         Ok(all) => all,
         Err(e) => {
             cosmic_ext_log::warning!("before-not-kept", "The settings from before were not saved: no setups");
-            return Some(format!("“{BEFORE}” was not saved: your setups cannot be read ({e})."));
+            let setup = words::setup_name(BEFORE);
+            return Some(fl!("before-unreadable", setup = setup, why = e.to_string()));
         }
     };
     let kept = all.iter().find(|s| s.name == BEFORE).map(|s| &s.displays);
@@ -178,7 +179,8 @@ pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> 
             "before-not-kept",
             "The settings from before were not saved: not written"
         );
-        return Some(format!("“{BEFORE}” was not saved: {e}."));
+        let setup = words::setup_name(BEFORE);
+        return Some(fl!("before-not-written", setup = setup, why = e.to_string()));
     }
     (!silent.is_empty()).then(|| {
         cosmic_ext_log::warning!(
@@ -186,9 +188,12 @@ pub fn keep_before(rig: &mut dyn Rig, displays: &[DisplayPlan], data: &Path) -> 
             "Settings of {} display(s) could not be read",
             silent.len()
         );
-        format!(
-            "The settings of the {} could not be read, so they are not in “{BEFORE}”.",
-            silent.join(" and the ")
+        let names = silent.clone().into_iter();
+        let names = names.reduce(|first, second| fl!("names-and-the", first = first, second = second));
+        fl!(
+            "before-silent",
+            names = names.unwrap_or_default(),
+            setup = words::setup_name(BEFORE)
         )
     })
 }
@@ -225,15 +230,15 @@ pub(crate) fn set_all(
         any = true;
         let mut control = rig
             .control(display)?
-            .with_context(|| Plain(format!("{} cannot be adjusted from the computer", display.name)))?;
+            .with_context(|| Plain(fl!("cannot-be-adjusted", name = words::display_name(&display.name))))?;
         if PanelState::read(&mut control)?.looks_like(wanted) {
             continue;
         }
         keep_safe(index, display, dir, snapshots, |save| wanted.apply(&mut control, save))
-            .with_context(|| Plain(format!("{} did not take the settings", display.name)))?;
+            .with_context(|| Plain(fl!("did-not-take", name = words::display_name(&display.name))))?;
     }
     if !any {
-        bail!(Plain(format!("none of the displays in “{}” is connected", setup.name)));
+        bail!(Plain(fl!("none-connected", setup = words::setup_name(&setup.name))));
     }
     Ok(Ending::Kept)
 }

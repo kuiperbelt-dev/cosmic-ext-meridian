@@ -9,41 +9,76 @@ use meridian_core::goal::{Goal, Target};
 use meridian_hw::session::{DisplayPlan, SRGB_PRESET, balance};
 use meridian_hw::setup::{BEFORE, Setup};
 use meridian_hw::store::{self, ByEye, Kind, Record};
+use meridian_hw::words as shared;
 
-pub const GOALS: [&str; 4] = ["Vivid", "Accurate", "Photo editing", "Print matching"];
-
-pub fn goal_name(goal: Goal) -> &'static str {
-    GOALS[Goal::ALL.iter().position(|g| *g == goal).unwrap_or(0)]
+pub fn goal_name(goal: Goal) -> String {
+    match goal {
+        Goal::Vivid => fl!("goal-vivid"),
+        Goal::Accurate => fl!("goal-accurate"),
+        Goal::Photo => fl!("goal-photo"),
+        Goal::Print => fl!("goal-print"),
+    }
 }
 
-pub fn goal_detail(goal: Goal) -> &'static str {
+pub fn goal_detail(goal: Goal) -> String {
     match goal {
-        Goal::Vivid => "Bright, with every color the display can show",
-        Goal::Accurate => "Colors as the web and most apps intend them",
-        Goal::Photo => "Full color range with a detailed profile, for photo apps",
-        Goal::Print => "Warmer and dimmer, like paper under a viewing lamp",
+        Goal::Vivid => fl!("goal-vivid-detail"),
+        Goal::Accurate => fl!("goal-accurate-detail"),
+        Goal::Photo => fl!("goal-photo-detail"),
+        Goal::Print => fl!("goal-print-detail"),
     }
+}
+
+/// The names of [`crate::settings::WHITES`], in their order.
+pub fn white_names() -> Vec<String> {
+    vec![fl!("white-d50"), fl!("white-d55"), fl!("white-d65"), fl!("white-d75")]
+}
+
+/// The names of [`crate::settings::PATCH_COUNTS`], in their order.
+pub fn patch_names() -> Vec<String> {
+    vec![fl!("patches-fast"), fl!("patches-thorough")]
+}
+
+/// `items` as one list: "a, b and c".
+pub fn list(items: &[String]) -> String {
+    let Some((last, rest)) = items.split_last() else {
+        return String::new();
+    };
+    match rest
+        .iter()
+        .cloned()
+        .reduce(|first, second| fl!("list-comma", first = first, second = second))
+    {
+        Some(first) => fl!("list-and", first = first, second = last.as_str()),
+        None => last.clone(),
+    }
+}
+
+/// `items` joined by "and" alone, as a few display names are.
+pub fn all_of(items: &[String]) -> String {
+    let items = items.iter().cloned();
+    let joined = items.reduce(|first, second| fl!("list-and", first = first, second = second));
+    joined.unwrap_or_default()
 }
 
 /// How a chosen brightness compares with the goal's own.
 pub fn brightness(chosen: f64, standard: f64) -> String {
     let percent = ((chosen / standard - 1.0) * 100.0).round();
     match percent {
-        0.0 => "Standard for this goal".into(),
-        p if p > 0.0 => format!("{p:.0}% brighter than standard"),
-        p => format!("{:.0}% dimmer than standard", -p),
+        0.0 => fl!("brightness-standard"),
+        p if p > 0.0 => fl!("brightness-brighter", percent = format!("{p:.0}")),
+        p => fl!("brightness-dimmer", percent = format!("{:.0}", -p)),
     }
 }
 
 /// How long ago `at` was, or its date once that is more than a week.
 pub fn age(at: u64, now: u64) -> String {
     let seconds = now.saturating_sub(at);
-    let count = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
     match seconds {
-        0..60 => "just now".into(),
-        60..3600 => count(seconds / 60, "minute"),
-        3600..86_400 => count(seconds / 3600, "hour"),
-        _ if seconds / 86_400 <= 7 => count(seconds / 86_400, "day"),
+        0..60 => fl!("age-just-now"),
+        60..3600 => fl!("age-minutes", count = ((seconds / 60) as i64)),
+        3600..86_400 => fl!("age-hours", count = ((seconds / 3600) as i64)),
+        _ if seconds / 86_400 <= 7 => fl!("age-days", count = ((seconds / 86_400) as i64)),
         _ => date(at, now, &TimeZone::system()),
     }
 }
@@ -84,17 +119,16 @@ fn confirmed(history: &[Record], eye: Option<&ByEye>, is: Standing) -> u64 {
 pub fn setup(setup: &Setup, displays: &[&DisplayPlan]) -> String {
     let states: Vec<_> = displays.iter().filter_map(|d| setup.displays.get(&d.key)).collect();
     if states.is_empty() {
-        return "Its displays are not connected".into();
+        return fl!("setup-not-connected");
     }
     // One line: the brightness of each, in the order of the displays above.
     let levels: Vec<String> = states.iter().map(|s| s.brightness.to_string()).collect();
-    let levels = match levels.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => levels.concat(),
-    };
-    let srgb = states.iter().any(|s| s.preset == SRGB_PRESET);
-    let mode = if srgb { ", sRGB mode" } else { "" };
-    format!("Brightness {levels}{mode}")
+    let levels = list(&levels);
+    if states.iter().any(|s| s.preset == SRGB_PRESET) {
+        fl!("setup-levels-srgb", levels = levels)
+    } else {
+        fl!("setup-levels", levels = levels)
+    }
 }
 
 /// How a display is set now, where it can tell.
@@ -108,21 +142,23 @@ pub struct Standing<'a> {
 }
 
 /// What a calibration left off target, or `None` when white and brightness are both set.
-pub fn left_off(r: &Record) -> Option<&'static str> {
+pub fn left_off(r: &Record) -> Option<String> {
     match (r.white_set(), r.brightness_on_target()) {
         (true, true) => None,
-        (false, true) => Some("White is still off"),
-        (true, false) => Some("Brightness is still off"),
-        (false, false) => Some("White and brightness are still off"),
+        (false, true) => Some(fl!("off-white")),
+        (true, false) => Some(fl!("off-brightness")),
+        (false, false) => Some(fl!("off-both")),
     }
+}
+
+/// A time in whole minutes, rounded up.
+pub fn minutes(time: std::time::Duration) -> u64 {
+    time.as_secs().div_ceil(60).max(1)
 }
 
 /// "About 9 minutes", rounded up.
 pub fn about_minutes(time: std::time::Duration) -> String {
-    match time.as_secs().div_ceil(60) {
-        0 | 1 => "About a minute".into(),
-        m => format!("About {m} minutes"),
-    }
+    fl!("about-a-minute", minutes = minutes(time))
 }
 
 /// Why a result is not where it was aimed, where there is something to say.
@@ -133,17 +169,17 @@ pub fn why_off(r: &Record) -> Option<String> {
     }
     // Without settings of its own, Meridian wrote nothing to this monitor.
     if r.preset.is_none() {
-        let mut said = "This display can't be adjusted from the computer.".to_string();
-        if white {
-            said += " Apps that use the profile correct its white.";
-        }
-        return Some(said);
+        return Some(if white {
+            fl!("cannot-adjust-white")
+        } else {
+            fl!("cannot-adjust")
+        });
     }
     white.then(|| {
         if r.srgb_mode() {
-            "The monitor's sRGB mode sets its own white.".into()
+            fl!("srgb-own-white")
         } else {
-            "This is as close as this monitor gets.".into()
+            fl!("as-close-as-it-gets")
         }
     })
 }
@@ -153,25 +189,23 @@ pub fn white_told(r: &Record) -> String {
     let now = tint(r.white, &r.target);
     let was = r.before.and_then(|b| tint(b, &r.target));
     match (now, was) {
-        (None, Some(was)) => format!("White is neutral now. It was {was}."),
-        (None, None) => "White is neutral.".into(),
-        (Some(_), _) => {
-            let words = white_words(r.white, &r.target).to_lowercase();
-            format!("White is still {words}.")
-        }
+        (None, Some(was)) => fl!("white-neutral-was", tint = was),
+        (None, None) => fl!("white-neutral"),
+        (Some(tint), _) if clearly(r.white, &r.target) => fl!("white-still-clearly", tint = tint),
+        (Some(tint), _) => fl!("white-still-slightly", tint = tint),
     }
 }
 
 pub fn brightness_told(r: &Record) -> String {
-    let side = match () {
-        () if r.brightness_on_target() => return "Brightness as aimed for.".into(),
-        () if r.white.y > r.target.luminance => "Brighter",
-        () => "Dimmer",
-    };
-    format!(
-        "{side} than aimed for: {:.0} cd/m², not {:.0}.",
-        r.white.y, r.target.luminance
-    )
+    if r.brightness_on_target() {
+        return fl!("brightness-as-aimed");
+    }
+    let (shown, aimed) = (format!("{:.0}", r.white.y), format!("{:.0}", r.target.luminance));
+    if r.white.y > r.target.luminance {
+        fl!("brighter-than-aimed", shown = shown, aimed = aimed)
+    } else {
+        fl!("dimmer-than-aimed", shown = shown, aimed = aimed)
+    }
 }
 
 /// The state of a display, from its history (oldest first), its last match by eye and how it
@@ -180,7 +214,7 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
     let (mut good, mut told) = standing(history, eye, is, now);
     if good && now.saturating_sub(confirmed(history, eye, is)) > CHECK_AFTER {
         good = false;
-        told += ". Check it again";
+        told = fl!("status-check-again", status = told);
     }
     // Picking another goal changes nothing until the next calibration.
     let made = store::calibration_for(history, is.state).map(|c| c.goal);
@@ -188,7 +222,7 @@ pub fn status(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -
         && made != chosen
         && is.setup != Some(BEFORE)
     {
-        told += &format!(". Calibrate to change to {}", goal_name(chosen));
+        told = fl!("status-change-goal", status = told, goal = goal_name(chosen));
     }
     (good, told)
 }
@@ -208,46 +242,51 @@ fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> 
     let by_eye = eye.map(|e| {
         let when = age(e.taken_at, now);
         match &e.beside {
-            Some(beside) => format!("matched by eye with the {beside}, {when}"),
-            None => format!("brightness set by eye, {when}"),
+            Some(beside) => fl!(
+                "matched-by-eye-with",
+                beside = shared::display_name(beside),
+                when = when
+            ),
+            None => fl!("brightness-set-by-eye", when = when),
         }
     });
     // A monitor set as before Meridian first changed it is not calibrated, whatever its mode.
     let back = is.setup == Some(BEFORE) && !stands;
     let Some(calibration) = calibration else {
         let text = match (is.setup.filter(|_| !back), by_eye) {
-            (Some(setup), _) => format!("Not calibrated, set to “{setup}”"),
-            (None, Some(matched)) => format!("Not calibrated, {matched}"),
-            (None, None) => "Not calibrated yet".into(),
+            (Some(setup), _) => fl!("not-calibrated-set-to", setup = shared::setup_name(setup)),
+            (None, Some(matched)) => fl!("not-calibrated-matched", matched = matched),
+            (None, None) => fl!("not-calibrated-yet"),
         };
         return (false, text);
     };
     if back {
-        return (false, "Not calibrated, back to how it was before".into());
+        return (false, fl!("not-calibrated-back"));
     }
     let off = left_off(calibration);
-    let done = if off.is_none() { "Calibrated" } else { "Profile made" };
     let when = age(calibration.taken_at, now);
-    let calibrated = format!("{done} for {}, {when}", goal_name(calibration.goal));
+    let goal = goal_name(calibration.goal);
+    let calibrated = if off.is_none() {
+        fl!("calibrated-for", goal = goal, when = when)
+    } else {
+        fl!("profile-made-for", goal = goal, when = when)
+    };
     if let Some(state) = is.state.filter(|_| !stands) {
         if !calibration.in_mode(state) {
-            return (
-                false,
-                format!("{calibrated}, but the monitor is now in another color mode"),
-            );
+            return (false, fl!("calibrated-other-mode", calibrated = calibrated));
         }
         if let Some(setup) = is.setup {
-            return (off.is_none(), format!("{calibrated}, now set to “{setup}”"));
+            let setup = shared::setup_name(setup);
+            let told = fl!("calibrated-now-set-to", calibrated = calibrated, setup = setup);
+            return (off.is_none(), told);
         }
         if by_eye.is_none() {
-            return (
-                false,
-                format!("{calibrated}, but the monitor's settings have changed since"),
-            );
+            return (false, fl!("calibrated-settings-changed", calibrated = calibrated));
         }
     }
     if let Some(matched) = by_eye {
-        return (true, format!("{calibrated}, then {matched}"));
+        let told = fl!("calibrated-then-matched", calibrated = calibrated, matched = matched);
+        return (true, told);
     }
     // A check made with other settings says nothing about these.
     let same = |r: &Record| (r.brightness, r.gains) == (calibration.brightness, calibration.gains);
@@ -255,21 +294,32 @@ fn standing(history: &[Record], eye: Option<&ByEye>, is: Standing, now: u64) -> 
     if let Some(check) = checks.find(|r| r.taken_at >= calibration.taken_at && same(r)) {
         let checked = age(check.taken_at, now);
         return if let Some(off) = off.filter(|_| holds(check, calibration)) {
-            (false, format!("{calibrated}. {off}"))
+            (false, fl!("calibrated-but-off", calibrated = calibrated, off = off))
         } else if holds(check, calibration) {
-            (true, format!("{calibrated}, still accurate when checked {checked}"))
+            let told = fl!("calibrated-still-accurate", calibrated = calibrated, checked = checked);
+            (true, told)
         } else {
-            (false, format!("Drifted when checked {checked}. Calibrate it again."))
+            (false, fl!("drifted-when-checked", checked = checked))
         };
     }
     if let Some(off) = off {
-        return (false, format!("{calibrated}. {off}"));
+        return (false, fl!("calibrated-but-off", calibrated = calibrated, off = off));
     }
     match calibration.matched_with.as_slice() {
         [] => (true, calibrated),
         names => {
-            let how = if calibration.as_seen { " as you saw it" } else { "" };
-            (true, format!("{calibrated}, matched with {}{how}", names.join(" and ")))
+            let names: Vec<String> = names.iter().map(|n| shared::display_name(n)).collect();
+            let names = all_of(&names);
+            let told = if calibration.as_seen {
+                fl!(
+                    "calibrated-matched-with-as-seen",
+                    calibrated = calibrated,
+                    names = names
+                )
+            } else {
+                fl!("calibrated-matched-with", calibrated = calibrated, names = names)
+            };
+            (true, told)
         }
     }
 }
@@ -305,12 +355,9 @@ pub fn tint(white: Xyz, target: &Target) -> Option<&'static str> {
     Some(if pull > 0.0 { more } else { less })
 }
 
-pub fn white_words(white: Xyz, target: &Target) -> String {
-    match tint(white, target) {
-        None => "Neutral white".into(),
-        Some(t) if white.chromaticity().delta_uv(target.white) > 0.010 => format!("Clearly {t}"),
-        Some(t) => format!("Slightly {t}"),
-    }
+/// Far enough from the target to see the tint at once.
+fn clearly(white: Xyz, target: &Target) -> bool {
+    white.chromaticity().delta_uv(target.white) > 0.010
 }
 
 /// Screen color for a swatch of `white` as it looks beside the target white.
@@ -327,17 +374,20 @@ pub fn range_words(shown: &Triangle) -> String {
     let covers = (gamut::coverage(shown, &srgb) * 100.0 + 1e-6).floor() as u32;
     let wider = (gamut::area(shown) / gamut::area(&srgb) - 1.0) * 100.0;
     if wider >= 5.0 {
-        format!("{covers}% of sRGB, and {wider:.0}% wider")
+        fl!(
+            "range-wider",
+            covers = covers.to_string(),
+            wider = format!("{wider:.0}")
+        )
     } else {
-        format!("{covers}% of sRGB")
+        fl!("range-covers", covers = covers.to_string())
     }
 }
 
 /// How two calibrated displays compare to the eye.
 pub fn match_words(a: &Record, b: &Record) -> String {
     if a.as_seen || b.as_seen {
-        return "Set to what looked the same to you when you matched them by eye. The readings differ on purpose."
-            .into();
+        return fl!("matched-as-seen");
     }
     let (low, high) = (a.white.y.min(b.white.y), a.white.y.max(b.white.y));
     side_by_side(a.white_point().delta_uv(b.white_point()), (high / low - 1.0) * 100.0)
@@ -358,17 +408,17 @@ pub fn held_by_srgb(a: &Record, b: &Record) -> bool {
 /// much brighter the brighter one is, in percent.
 fn side_by_side(whites_apart: f64, percent: f64) -> String {
     let brightness = if percent <= 3.0 {
-        "Brightness matches".to_string()
+        fl!("brightness-matches")
     } else {
-        format!("Brightness differs by {percent:.0}%")
+        fl!("brightness-differs", percent = format!("{percent:.0}"))
     };
     let white = match whites_apart {
-        ..=0.002 => "White matches",
-        ..=0.004 => "White nearly matches",
-        ..=0.01 => "White is slightly different",
-        _ => "White is different",
+        ..=0.002 => fl!("white-matches"),
+        ..=0.004 => fl!("white-nearly-matches"),
+        ..=0.01 => fl!("white-slightly-different"),
+        _ => fl!("white-different"),
     };
-    format!("{brightness}. {white}.")
+    fl!("side-by-side-result", brightness = brightness, white = white)
 }
 
 /// Screen colors for a color aimed for and the one measured, seen against the display's own
@@ -392,7 +442,7 @@ pub fn chip(wanted: Xyz, measured: Xyz, white: Chromaticity) -> [[f32; 3]; 2] {
 }
 
 pub fn chromaticity(c: Chromaticity) -> String {
-    format!("x {:.4}, y {:.4}", c.x, c.y)
+    fl!("chromaticity", x = format!("{:.4}", c.x), y = format!("{:.4}", c.y))
 }
 
 #[cfg(test)]
@@ -737,8 +787,8 @@ pub(crate) mod tests {
         // The U4025QW before and after its first real adjustment.
         let before = Chromaticity { x: 0.3099, y: 0.3474 }.at_luminance(249.4);
         let after = Chromaticity { x: 0.3111, y: 0.3296 }.at_luminance(117.0);
-        assert_eq!(white_words(before, &target), "Clearly green");
-        assert_eq!(white_words(after, &target), "Neutral white");
+        assert!(tint(before, &target) == Some("green") && clearly(before, &target));
+        assert_eq!(tint(after, &target), None);
         let [r, g, b] = swatch(before, &target);
         assert!(g > r && g > b);
     }

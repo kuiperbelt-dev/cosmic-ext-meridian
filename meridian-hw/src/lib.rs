@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
+#[macro_use]
+mod fl;
+
 pub mod argyll;
 pub mod eye;
 pub mod fake;
@@ -18,6 +21,7 @@ pub mod store;
 pub mod tint;
 pub mod unfinished;
 pub mod window;
+pub mod words;
 
 /// What the app's windows are called to the desktop.
 pub const APP_ID: &str = "dev.kuiperbelt.Meridian";

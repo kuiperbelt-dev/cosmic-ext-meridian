@@ -55,7 +55,7 @@ pub struct Compare {
     /// The surfaces covering the display that looks right and the one being moved.
     covers: [Option<(window::Id, WlOutput)>; 2],
     /// What is happening since the user was done.
-    pub ending: Option<&'static str>,
+    pub ending: Option<String>,
     /// What the match warns about, shown beside its controls.
     pub note: Option<String>,
 }
@@ -131,10 +131,10 @@ impl Compare {
     /// Stops and puts the settings back.
     pub fn cancel(&mut self) -> Task<Message> {
         self.job.cancel();
-        self.end("Putting your settings back")
+        self.end(fl!("putting-back"))
     }
 
-    fn end(&mut self, what: &'static str) -> Task<Message> {
+    fn end(&mut self, what: String) -> Task<Message> {
         self.ending = Some(what);
         self.uncover()
     }
@@ -171,11 +171,11 @@ impl Compare {
             }
             Press::Keep => {
                 self.job.send(Command::Keep);
-                return self.end("Saving the match");
+                return self.end(fl!("saving-match"));
             }
             Press::Undo => {
                 self.job.send(Command::Undo);
-                return self.end("Putting your settings back");
+                return self.end(fl!("putting-back"));
             }
         }
         Task::none()
@@ -199,8 +199,8 @@ impl Compare {
             (Element::from(controls), away(moving, beside))
         } else {
             let this = widget::row::with_children(vec![
-                widget::text::body("This one looks right. Match the other one to it.").into(),
-                widget::button::standard("Undo").on_press(Message::Cancel).into(),
+                widget::text::body(fl!("looks-right")).into(),
+                widget::button::standard(fl!("undo")).on_press(Message::Cancel).into(),
             ]);
             let this = this.spacing(theme::spacing().space_s).align_y(Alignment::Center);
             (this.into(), away(beside, moving))
@@ -247,20 +247,23 @@ impl Compare {
     /// What the match is adjusted with, without the buttons that end the step.
     fn controls(&self) -> Element<'_, Message> {
         if !self.is_ready() {
-            return widget::text::body("Getting the display ready…").into();
+            return widget::text::body(fl!("getting-display-ready")).into();
         }
         let press = |p: Press| Message::Eye(p);
         let now = self.setting;
-        let shows = [(Show::White, "White"), (Show::Gray, "Gray"), (Show::Photo, "Photo")].map(
-            |(show, name)| -> Element<'_, Message> {
-                let button = if show == self.show {
-                    widget::button::suggested(name)
-                } else {
-                    widget::button::standard(name)
-                };
-                button.on_press(press(Press::Show(show))).into()
-            },
-        );
+        let shows = [
+            (Show::White, fl!("show-white")),
+            (Show::Gray, fl!("show-gray")),
+            (Show::Photo, fl!("show-photo")),
+        ]
+        .map(|(show, name)| -> Element<'_, Message> {
+            let button = if show == self.show {
+                widget::button::suggested(name)
+            } else {
+                widget::button::standard(name)
+            };
+            button.on_press(press(Press::Show(show))).into()
+        });
         let warmth = move |warmth| {
             press(Press::Move(Setting {
                 look: Look { warmth, ..now.look },
@@ -275,7 +278,7 @@ impl Compare {
         };
         let brightness = move |brightness| press(Press::Move(Setting { brightness, ..now }));
         let mut card: Vec<Element<'_, Message>> =
-            vec![widget::text::title4(format!("Make this look like the {}", self.beside.sized_name())).into()];
+            vec![widget::text::title4(fl!("make-look-like", name = self.beside.sized_name())).into()];
         // They change what covers the displays, so in the window there is nothing for them to do.
         if self.covers[1].is_some() {
             card.push(
@@ -288,21 +291,21 @@ impl Compare {
         if self.color {
             let warmth = widget::slider(-REACH..=REACH, now.look.warmth, warmth);
             let green = widget::slider(-REACH..=REACH, now.look.green, green);
-            card.push(row("Cooler", "Warmer", warmth.into()));
-            card.push(row("Pinker", "Greener", green.into()));
+            card.push(row(fl!("cooler"), fl!("warmer"), warmth.into()));
+            card.push(row(fl!("pinker"), fl!("greener"), green.into()));
         }
         let brightness = widget::slider(0..=100, now.brightness, brightness);
-        card.push(row("Dimmer", "Brighter", brightness.into()));
+        card.push(row(fl!("dimmer"), fl!("brighter"), brightness.into()));
         if let Some(beside) = now.beside {
             let both = widget::slider(0..=100, beside, move |b| press(Press::Both(b)));
-            card.push(widget::text::heading("Both displays").into());
-            card.push(row("Dimmer", "Brighter", both.into()));
+            card.push(widget::text::heading(fl!("both-displays")).into());
+            card.push(row(fl!("dimmer"), fl!("brighter"), both.into()));
         }
         card.push(
             widget::text::caption(if self.color {
-                "Look back and forth. Get the white right first, then check the photo."
+                fl!("look-back-and-forth")
             } else {
-                "This display is in its sRGB mode, which fixes its color. To match color, undo and choose this one as the one that looks right."
+                fl!("srgb-fixed")
             })
             .into(),
         );
@@ -317,17 +320,19 @@ impl Compare {
         let (at, start) = self.ready?;
         let press = |p: Press| Message::Eye(p);
         let mut buttons: Vec<Element<'_, Message>> = vec![
-            widget::button::text("Start over")
+            widget::button::text(fl!("start-over"))
                 .on_press_maybe((self.setting != start).then(|| press(Press::Reset)))
                 .into(),
             widget::space::horizontal().into(),
-            widget::button::standard("Undo").on_press(press(Press::Undo)).into(),
+            widget::button::standard(fl!("undo"))
+                .on_press(press(Press::Undo))
+                .into(),
         ];
         buttons.push(if at + 1 < self.moving.len() {
-            let next = widget::button::suggested("Next display");
+            let next = widget::button::suggested(fl!("next-display"));
             next.on_press(press(Press::Next)).into()
         } else {
-            let keep = widget::button::suggested("They match. Keep");
+            let keep = widget::button::suggested(fl!("they-match"));
             keep.on_press(press(Press::Keep)).into()
         });
         let row = widget::row::with_children(buttons)
@@ -340,15 +345,13 @@ impl Compare {
     pub fn page(&self) -> Vec<Element<'_, Message>> {
         let mut page = vec![self.controls()];
         if self.is_ready() && self.covers[1].is_none() {
-            page.push(centered_text(
-                "Open the same white page or photo on both displays to compare them.",
-            ));
+            page.push(centered_text(fl!("open-same-page")));
         }
         page
     }
 }
 
-fn row<'a>(less: &'a str, more: &'a str, slider: Element<'a, Message>) -> Element<'a, Message> {
+fn row<'a>(less: String, more: String, slider: Element<'a, Message>) -> Element<'a, Message> {
     widget::row::with_children(vec![
         widget::text::body(less).width(64).into(),
         slider,

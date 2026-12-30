@@ -27,7 +27,7 @@ use crate::setup;
 use crate::spotread::Ask;
 use crate::store::{Accuracy, Checked, Kind, Pair, Record};
 use crate::tint::{self, Ramps, Tint};
-use crate::{Plain, recovery, store, unfinished};
+use crate::{Plain, recovery, store, unfinished, words};
 
 /// The MCCS color preset for sRGB.
 pub const SRGB_PRESET: u16 = 0x01;
@@ -89,12 +89,13 @@ impl DisplayPlan {
 
     /// "40-inch DELL U4025QW".
     pub fn sized_name(&self) -> String {
+        let name = words::display_name(&self.name);
         match self.desk {
             Some(Desk { size: Some((w, h)), .. }) => {
                 let inches = f64::from(w).hypot(f64::from(h)) / 25.4;
-                format!("{inches:.0}-inch {}", self.name)
+                fl!("sized-display", inches = format!("{inches:.0}"), name = name)
             }
-            _ => self.name.clone(),
+            _ => name,
         }
     }
 }
@@ -149,6 +150,17 @@ pub struct Plan {
 pub struct Balance {
     pub rgb: [f64; 3],
     pub luminance: f64,
+}
+
+/// The control to turn next.
+#[derive(Debug, Clone, Copy)]
+enum Turn {
+    RaiseBrightness,
+    LowerRed,
+    LowerGreen,
+    LowerBlue,
+    LowerBrightness,
+    Nothing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,7 +380,7 @@ pub fn run(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Ending> {
 fn untinted(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Vec<Box<dyn Ramps>>> {
     let mut all: Vec<Box<dyn Ramps>> = plan.displays.iter().map(|d| rig.ramps(d)).collect();
     for (display, ramps) in plan.displays.iter().zip(&mut all) {
-        match tint::check(ramps.as_mut(), &display.name) {
+        match tint::check(ramps.as_mut(), &words::display_name(&display.name)) {
             Tint::Clear => {}
             Tint::Tinted(text) => bail!(Plain(text)),
             Tint::Unknown(text) => {
@@ -383,9 +395,12 @@ fn untinted(plan: &Plan, rig: &mut dyn Rig, ch: &Channels) -> Result<Vec<Box<dyn
 /// only record of the settings before that run.
 pub(crate) fn restore_leftovers(rig: &mut dyn Rig, displays: &[DisplayPlan], dir: &Path) -> Result<()> {
     for display in displays {
-        if let Some(snapshot) = recovery::load(dir, display)
-            .with_context(|| Plain(format!("the saved settings of {} cannot be read", display.name)))?
-        {
+        if let Some(snapshot) = recovery::load(dir, display).with_context(|| {
+            Plain(fl!(
+                "saved-settings-unreadable",
+                name = words::display_name(&display.name)
+            ))
+        })? {
             put_back(rig, display, &snapshot, dir)?;
         }
     }
@@ -406,9 +421,7 @@ pub(crate) fn finish(
         for (index, _) in snapshots {
             cleared = cleared.and(recovery::clear(dir, &displays[*index]));
         }
-        cleared.context(Plain(
-            "the result was kept, but Meridian will offer to undo it at the next start".into(),
-        ))?;
+        cleared.context(Plain(fl!("kept-but-offers-undo")))?;
         return result;
     }
     let mut failed = None;
@@ -473,7 +486,7 @@ pub fn put_back(rig: &mut dyn Rig, display: &DisplayPlan, snapshot: &Snapshot, d
         .control(display)
         .and_then(|c| c.context("the monitor is gone"))
         .and_then(|mut c| Ok(snapshot.restore_confirmed(&mut c)?));
-    restored.with_context(|| Plain(format!("{} still has changed settings", display.name)))?;
+    restored.with_context(|| Plain(fl!("still-changed", name = words::display_name(&display.name))))?;
     recovery::clear(dir, display)?;
     Ok(())
 }
@@ -485,19 +498,30 @@ pub fn now() -> u64 {
 impl Balance {
     /// What to turn on the monitor, for the control that is furthest off.
     pub fn advice(&self, colors: bool) -> String {
+        match self.turn(colors) {
+            Turn::RaiseBrightness => fl!("raise-brightness"),
+            Turn::LowerRed => fl!("lower-red"),
+            Turn::LowerGreen => fl!("lower-green"),
+            Turn::LowerBlue => fl!("lower-blue"),
+            Turn::LowerBrightness => fl!("lower-brightness"),
+            Turn::Nothing => fl!("on-target"),
+        }
+    }
+
+    fn turn(&self, colors: bool) -> Turn {
         if self.luminance < 0.95 {
-            return "Raise the brightness".into();
+            return Turn::RaiseBrightness;
         }
         let top = self.rgb.iter().copied().fold(f64::MIN, f64::max);
         let low = self.rgb.iter().copied().fold(f64::MAX, f64::min);
         if colors && top - low > 0.03 {
             let at = self.rgb.iter().position(|c| *c == top).unwrap_or(0);
-            return format!("Lower {} a little", ["red", "green", "blue"][at]);
+            return [Turn::LowerRed, Turn::LowerGreen, Turn::LowerBlue][at];
         }
         if self.luminance > 1.05 {
-            return "Lower the brightness".into();
+            return Turn::LowerBrightness;
         }
-        "On target".into()
+        Turn::Nothing
     }
 }
 
@@ -646,15 +670,17 @@ impl Session<'_> {
     /// the last look, or when something other than Meridian changed its brightness.
     fn guard(&mut self, station: &mut Station) -> Result<()> {
         let index = self.current;
-        let name = &self.plan.displays[index].name;
+        let name = &words::display_name(&self.plan.displays[index].name);
         if let Tint::Tinted(text) = tint::check(self.ramps[index].as_mut(), name) {
             bail!(Plain(text));
         }
         if let Some(Ok(now)) = station.control.as_mut().map(|c| c.get(Vcp::Brightness)) {
             match self.brightness.insert(index, now) {
-                Some(was) if was != now => bail!(Plain(format!(
-                    "The brightness of {name} changed from {was} to {now} during the run. {}",
-                    "The brightness keys or a brightness applet most likely did it. Leave them alone while measuring."
+                Some(was) if was != now => bail!(Plain(fl!(
+                    "brightness-changed",
+                    name = name.as_str(),
+                    was = was.to_string(),
+                    now = now.to_string()
                 ))),
                 _ => {}
             }
@@ -843,7 +869,8 @@ impl Session<'_> {
 
     /// The display's white, if the readings follow what it shows.
     fn find_meter(&mut self, station: &mut Station, meter: &mut Box<dyn Meter>) -> Result<Option<Xyz>> {
-        let scene = |level: u8| self.scene([level; 3], "Looking for the meter", "Esc stops");
+        let (title, stops) = (fl!("looking-for-meter"), fl!("esc-stops"));
+        let scene = |level: u8| self.scene([level; 3], &title, &stops);
         for _ in 0..2 {
             self.check_cancel()?;
             station.screen.show(scene(255))?;
@@ -874,11 +901,7 @@ impl Session<'_> {
         snapshots: &mut Vec<(usize, Snapshot)>,
     ) -> Result<(Xyz, f64, Target)> {
         let progress = self.step(Step::Adjust)?;
-        let mut scene = self.scene(
-            [255; 3],
-            "Adjusting brightness and color",
-            "Esc stops and puts your settings back",
-        );
+        let mut scene = self.scene([255; 3], &fl!("adjusting"), &fl!("esc-stops-restores"));
         scene.progress = Some(progress);
         station.screen.show(scene)?;
         let Some(control) = station.control.as_mut() else {
@@ -962,17 +985,16 @@ impl Session<'_> {
             let xyz = meter.read()?;
             let balance = balance(xyz, target);
             self.step(Step::Guide { balance, colors })?;
-            let advice = balance.advice(colors);
+            let turn = balance.turn(colors);
             // Short, to stay on one line above the bars.
-            let instruction = if advice == "On target" {
-                "On target. Press Continue".into()
-            } else if built_in && !colors {
-                format!("{advice} with its keys")
-            } else {
-                advice
+            let instruction = match turn {
+                Turn::Nothing => fl!("on-target-continue"),
+                Turn::RaiseBrightness if built_in && !colors => fl!("raise-brightness-keys"),
+                Turn::LowerBrightness if built_in && !colors => fl!("lower-brightness-keys"),
+                _ => balance.advice(colors),
             };
             // The patch may cover the window, so it says everything the window does.
-            let mut scene = self.scene([255; 3], "", "Enter continues. Esc stops");
+            let mut scene = self.scene([255; 3], "", &fl!("enter-continues"));
             scene.guide = Some(Guide::new(instruction, balance.rgb, balance.luminance, colors));
             station.screen.show(scene)?;
             if station.screen.confirmed() {
@@ -1019,10 +1041,11 @@ impl Session<'_> {
             let size = if anew { 0 } else { WHITE_EVERY };
             let block = (|| -> Result<(Vec<Sample>, Xyz)> {
                 let mut read = Vec::new();
-                let mut last = self.scene([255; 3], title, "Esc stops");
+                let stops = fl!("esc-stops");
+                let mut last = self.scene([255; 3], title, &stops);
                 for (done, &rgb) in patches.iter().enumerate().skip(good).take(size) {
                     let progress = self.step(step(done, total, rgb))?;
-                    let mut scene = self.scene(rgb, title, "Esc stops");
+                    let mut scene = self.scene(rgb, title, &stops);
                     scene.progress = Some(progress);
                     station.screen.show(scene.clone())?;
                     last = scene;
@@ -1115,7 +1138,7 @@ impl Session<'_> {
         let (mut white, mut anew) = (white, true);
         let (samples, taken_at, profile, checked) = loop {
             let step = |done, total, patch| Step::Measure { done, total, patch };
-            let samples = self.measure(rig, station, meter, &patches, "Measuring", &mut white, anew, step)?;
+            let samples = self.measure(rig, station, meter, &patches, &fl!("measuring"), &mut white, anew, step)?;
             anew = false;
             let Some(samples) = samples else { continue };
 
@@ -1191,7 +1214,7 @@ impl Session<'_> {
             station,
             meter,
             &CHECK_PATCHES,
-            "Checking",
+            &fl!("checking"),
             white,
             false,
             |done, total, patch| Step::Verify { done, total, patch },
@@ -1212,7 +1235,7 @@ impl Session<'_> {
         let state = station.control.as_mut().and_then(|c| PanelState::read(c).ok());
         let history = store::history(&self.plan.dirs.data, &display.key);
         let last = store::calibration_for(&history, state.as_ref())
-            .context(Plain("this display has not been calibrated yet".into()))?
+            .context(Plain(fl!("not-calibrated-yet-error")))?
             .clone();
         let mut good = placed;
         let (white, checked) = loop {
@@ -1271,7 +1294,7 @@ impl Session<'_> {
         let waiting = waiting.collect();
         let built: Vec<PathBuf> = finished.iter().map(|f| f.profile.clone()).collect();
         // Stored before the question, so no answer or lack of one loses the run.
-        let id = unfinished::save(data, waiting, &built).context(Plain("the result could not be stored".into()))?;
+        let id = unfinished::save(data, waiting, &built).context(Plain(fl!("result-not-stored")))?;
         self.ch
             .events
             .send(Event::Review(records))

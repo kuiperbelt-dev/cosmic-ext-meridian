@@ -40,10 +40,13 @@ pub fn built_in(connector: &str) -> bool {
     ["eDP", "LVDS", "DSI"].iter().any(|kind| connector.starts_with(kind))
 }
 
+/// The name of a laptop's own screen. [`crate::words::display_name`] shows it.
+pub const BUILT_IN: &str = "Built-in display";
+
 /// What a person calls the display. A laptop panel's own name is a part number.
 fn shown_name(connector: &str, id: &DisplayId) -> String {
     match &id.name {
-        _ if built_in(connector) => "Built-in display".into(),
+        _ if built_in(connector) => BUILT_IN.into(),
         Some(name) => name.clone(),
         None => format!("Display ({})", id.make),
     }

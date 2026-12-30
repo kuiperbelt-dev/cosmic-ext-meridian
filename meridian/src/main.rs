@@ -3,6 +3,8 @@
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
 #[macro_use]
+mod fl;
+#[macro_use]
 #[path = "../../meridian-hw/src/say.rs"]
 mod say;
 mod about;
@@ -43,11 +45,12 @@ use meridian_hw::setup::{self, Setup, States};
 use meridian_hw::spotread::{self, MeterInfo};
 use meridian_hw::store::{self, ByEye, Kind, Record};
 use meridian_hw::unfinished::{self, Unfinished};
+use meridian_hw::words as shared;
 
 use eye::Compare;
 use job::Job;
 use results::Results;
-use settings::{PATCH_COUNTS, Settings, WHITES};
+use settings::{Settings, WHITES};
 
 const APP_NAME: &str = "Meridian";
 const WARM_UP: Duration = Duration::from_secs(15 * 60);
@@ -64,26 +67,30 @@ fn reason(e: &anyhow::Error) -> String {
         let end = if text.ends_with(['.', '!', '?']) { "" } else { "." };
         return format!("{first}{}{end}", chars.as_str());
     }
-    io.map_or_else(String::new, |e| disk(e).to_string())
+    io.map_or_else(String::new, disk)
 }
 
-fn disk(e: &std::io::Error) -> &'static str {
+fn disk(e: &std::io::Error) -> String {
     match e.kind() {
-        std::io::ErrorKind::StorageFull => "The disk is full.",
-        std::io::ErrorKind::PermissionDenied => "Meridian is not allowed to use that file.",
-        _ => "",
+        std::io::ErrorKind::StorageFull => shared::disk_full(),
+        std::io::ErrorKind::PermissionDenied => fl!("disk-not-allowed"),
+        _ => String::new(),
     }
 }
 
 /// `what` was not done, followed by the reason when there is one to give.
 fn not_done(what: &str, why: &str) -> String {
-    format!("{what} {why}").trim_end().to_string()
+    if why.is_empty() {
+        what.into()
+    } else {
+        fl!("two-sentences", what = what, why = why)
+    }
 }
 
 /// [`not_done`] for a file that could not be read or written.
 fn not_saved(what: &str, e: &std::io::Error) -> String {
     cosmic_ext_log::error!("file-failed", "{what} {:?}", e.kind());
-    not_done(what, disk(e))
+    not_done(what, &disk(e))
 }
 
 /// What to say about a run that stopped on an error.
@@ -91,14 +98,10 @@ fn failure(e: &anyhow::Error) -> String {
     let meter = e.is::<MeterError>() || matches!(e.downcast_ref(), Some(AdjustError::Meter(_)));
     if meter {
         cosmic_ext_log::error!("meter-failed", "The meter stopped answering");
-        "The meter stopped answering. Unplug it, plug it in again and start over.".into()
+        fl!("meter-stopped")
     } else {
         let why = reason(e);
-        if why.is_empty() {
-            "The run stopped because of an error. Start over.".into()
-        } else {
-            why
-        }
+        if why.is_empty() { fl!("run-stopped") } else { why }
     }
 }
 
@@ -261,7 +264,7 @@ enum Page {
     ChooseByEye,
     Comparing(Box<Compare>),
     /// Waiting for the session to finish after an answer or a cancel.
-    Ending(&'static str),
+    Ending(String),
 }
 
 struct Found {
@@ -366,13 +369,11 @@ fn ask_for_meter() -> Task<Message> {
         let found = tokio::task::spawn_blocking(spotread::connected_meter).await;
         Message::Meter(match found {
             Ok(Ok(meter)) => Ok(meter),
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err("Measuring needs one more part. Install the “argyll” package, then open Meridian again.".into())
-            }
-            Ok(Err(e)) => Err(not_saved("The meter could not be looked for.", &e)),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(fl!("argyll-missing")),
+            Ok(Err(e)) => Err(not_saved(&fl!("meter-not-looked-for"), &e)),
             Err(_) => {
                 cosmic_ext_log::warning!("meter-look-failed", "Looking for the meter failed");
-                Err("The meter could not be looked for.".into())
+                Err(fl!("meter-not-looked-for"))
             }
         })
     })
@@ -387,7 +388,7 @@ impl App {
         #[cfg(debug_assertions)]
         let name = demo::meter_name();
         #[cfg(not(debug_assertions))]
-        let name = "Simulated meter".into();
+        let name = fl!("meter-simulated");
         MeterInfo {
             name,
             display_types: vec![
@@ -416,7 +417,7 @@ impl App {
             self.seen_alike = !store::seen_alike(&dirs.data, &keys).is_empty();
             match setup::load(&dirs.data) {
                 Ok(all) => self.setups = all,
-                Err(e) => self.notice = Some(not_saved("Your setups could not be read.", &e)),
+                Err(e) => self.notice = Some(not_saved(&fl!("setups-not-read"), &e)),
             }
             self.stale = true;
         }
@@ -451,7 +452,7 @@ impl App {
     fn change_setups(&mut self, changed: std::io::Result<Vec<Setup>>) {
         match changed {
             Ok(all) => self.setups = all,
-            Err(e) => self.notice = Some(not_saved("Your setups could not be saved.", &e)),
+            Err(e) => self.notice = Some(not_saved(&fl!("setups-not-saved"), &e)),
         }
     }
 
@@ -459,7 +460,7 @@ impl App {
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
-            self.notice = Some(not_saved("Your choices could not be saved.", &e));
+            self.notice = Some(not_saved(&fl!("choices-not-saved"), &e));
         }
     }
 
@@ -563,8 +564,8 @@ impl App {
             .map_or_else(Vec::new, |dirs| setup::removed(&dirs.data));
         let said = match gone.as_slice() {
             [] => return Task::none(),
-            [name] => format!("Deleted “{name}”"),
-            names => format!("{} setups deleted", names.len()),
+            [name] => fl!("setup-deleted", name = shared::setup_name(name)),
+            names => fl!("setups-deleted", count = names.len()),
         };
         self.tell(Toast::Deleted(said))
     }
@@ -592,7 +593,7 @@ impl App {
             Some(Toast::Kept) | None => Ok(()),
         };
         if let Err(e) = done {
-            self.notice = Some(not_saved("Your changes could not be saved.", &e));
+            self.notice = Some(not_saved(&fl!("changes-not-saved"), &e));
         }
     }
 
@@ -618,12 +619,12 @@ impl App {
             .into_iter()
             .map(|d| (d.key, d.name, d.record))
             .collect();
-        let mut results = Results::new("Calibration finished", shown, true);
+        let mut results = Results::new(fl!("calibration-finished"), shown, true);
         // A run that was cut off leaves the monitors as it set them.
         let changed = |key: &str| self.left_changed.iter().any(|d| d.key == key);
         results.note = Some(match self.result.split('+').any(changed) {
-            true => "Your settings are still changed. Keep applies this result.",
-            false => "Your settings are as before. Keep applies this result.",
+            true => fl!("still-changed-note"),
+            false => fl!("as-before-note"),
         });
         self.page = Page::Results(results);
     }
@@ -640,7 +641,7 @@ impl App {
             Ok(0) => Task::none(),
             Ok(_) => self.tell(Toast::ProfileRemoved),
             Err(e) => {
-                self.notice = Some(not_saved("The profile could not be removed.", &e));
+                self.notice = Some(not_saved(&fl!("profile-not-removed"), &e));
                 Task::none()
             }
         }
@@ -673,7 +674,7 @@ impl App {
         };
         let (plans, demo, id) = (self.plans(), self.demo, self.result.clone());
         self.switching = true;
-        self.page = Page::Ending("Installing the profile");
+        self.page = Page::Ending(fl!("installing-profile"));
         cosmic::task::future(async move {
             let done = tokio::task::spawn_blocking(move || {
                 job::keep_unfinished(&plans, demo, &dirs, &id).map_err(|e| reason(&e))
@@ -734,9 +735,9 @@ impl App {
         let Step::Place { trouble } = step else { return None };
         let name = self.working_on.get(display)?.sized_name();
         match trouble {
-            Some(Trouble::Moved | Trouble::Lost) => Some(format!("Put the meter back on the {name}")),
-            Some(Trouble::Changed) => Some(format!("White has changed on the {name}")),
-            _ if display > 0 => Some(format!("Move the meter to the {name}")),
+            Some(Trouble::Moved | Trouble::Lost) => Some(fl!("put-meter-back-on", name = name)),
+            Some(Trouble::Changed) => Some(fl!("white-changed-on", name = name)),
+            _ if display > 0 => Some(fl!("move-meter-to", name = name)),
             _ => None,
         }
     }
@@ -810,7 +811,7 @@ impl App {
         drop(page);
         self.notice = match result {
             Ok(Ending::Kept) => note,
-            Ok(_) => Some("Your settings are as they were.".into()),
+            Ok(_) => Some(fl!("settings-unchanged")),
             Err(e) => Some(failure(&e)),
         };
         self.reload_history();
@@ -861,10 +862,10 @@ impl App {
                     };
                     let shown: Vec<_> = records.into_iter().map(of).collect();
                     let title = match self.checking {
-                        true => "Check finished",
-                        false => "Calibration finished",
+                        true => fl!("check-finished"),
+                        false => fl!("calibration-finished"),
                     };
-                    self.notify(title);
+                    self.notify(&title);
                     if !self.checking {
                         self.result = unfinished::id(shown.iter().map(|(key, ..)| key.as_str()));
                     }
@@ -873,7 +874,7 @@ impl App {
             }
         }
         if canceled && result.is_none() {
-            self.page = Page::Ending("Putting your settings back");
+            self.page = Page::Ending(fl!("putting-back"));
         }
         let Some(result) = result else {
             return Task::none();
@@ -884,9 +885,9 @@ impl App {
         let again = self.again.take();
         match result {
             Ok(Ending::Canceled) if self.by_hand => {
-                self.notice = Some("Stopped. What you changed on the monitor yourself may still be changed.".into());
+                self.notice = Some(fl!("stopped-by-hand"));
             }
-            Ok(Ending::Canceled) => self.notice = Some("Stopped. Your settings are as they were.".into()),
+            Ok(Ending::Canceled) => self.notice = Some(fl!("stopped-unchanged")),
             // A check has nothing to keep or undo, so its result stays up.
             Ok(_) if self.checking && matches!(self.page, Page::Results(_)) => return Task::none(),
             Ok(Ending::Kept) if !self.checking => {
@@ -910,9 +911,9 @@ impl App {
         // a monitor that did not take its settings back keeps its recovery file, so none left means all are back
         if self.left_changed.is_empty()
             && let Some(notice) = &mut self.notice
-            && notice.starts_with("The run stopped because of an error.")
+            && *notice == fl!("run-stopped")
         {
-            notice.push_str(" Your monitor settings are as they were.");
+            *notice = fl!("run-stopped-settings-back");
         }
         Task::none()
     }
@@ -980,11 +981,11 @@ impl App {
             Message::PageShown => return scroll_to(PAGE.clone(), self.scrolled.into()),
             Message::OpenLink(url) => {
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
-                    self.notice = Some(not_saved("The link could not be opened.", &e));
+                    self.notice = Some(not_saved(&fl!("link-not-opened"), &e));
                 }
             }
             Message::White(index) => {
-                if let Some((_, white)) = WHITES.get(index) {
+                if let Some(white) = WHITES.get(index) {
                     self.settings.change_target(|t| t.white = *white);
                     self.save_settings();
                 }
@@ -1028,10 +1029,7 @@ impl App {
                     && let Some(last) = store::calibration_for(&d.history, self.states.get(&d.plan.key))
                     && !last.profile.exists()
                 {
-                    self.notice = Some(format!(
-                        "The profile of the {} was removed. Calibrate it again to check it.",
-                        d.plan.sized_name()
-                    ));
+                    self.notice = Some(fl!("profile-was-removed", name = d.plan.sized_name()));
                 } else if let Some(plan) = self.plan(Kind::Check, Some(index)) {
                     self.ask_about_warm_up(plan);
                 }
@@ -1042,7 +1040,7 @@ impl App {
                 {
                     let shown = vec![(d.plan.key.clone(), d.plan.name.clone(), last.clone())];
                     self.notice = None;
-                    self.page = Page::Results(Results::new("Last results", shown, false));
+                    self.page = Page::Results(Results::new(fl!("last-results"), shown, false));
                 }
             }
             Message::WarmedUp => {
@@ -1061,7 +1059,7 @@ impl App {
                 if let Some(job) = &self.job {
                     job.send(Command::Undo);
                     self.again = Some(only);
-                    self.page = Page::Ending("Putting your settings back");
+                    self.page = Page::Ending(fl!("putting-back"));
                 } else {
                     return self.handle(Message::Calibrate(only));
                 }
@@ -1086,7 +1084,7 @@ impl App {
                             if let Some(dirs) = &self.dirs
                                 && let Err(e) = unfinished::set_undone(&dirs.data, &self.result, true)
                             {
-                                self.notice = Some(not_saved("Your changes could not be saved.", &e));
+                                self.notice = Some(not_saved(&fl!("changes-not-saved"), &e));
                             }
                             self.page = Page::Home;
                             return self.tell(Toast::Undone(self.result.clone()));
@@ -1098,8 +1096,8 @@ impl App {
                     job.send(command);
                 }
                 match command {
-                    Command::Keep => self.page = Page::Ending("Installing the profile"),
-                    Command::Undo => self.page = Page::Ending("Putting your settings back"),
+                    Command::Keep => self.page = Page::Ending(fl!("installing-profile")),
+                    Command::Undo => self.page = Page::Ending(fl!("putting-back")),
                     Command::BrightnessOnly => {}
                     // The question about the meter is answered, so its button goes.
                     Command::Continue | Command::StartOver => {
@@ -1138,7 +1136,7 @@ impl App {
                 (None, Page::Comparing(compare)) => return compare.cancel(),
                 (Some(job), _) => {
                     job.cancel();
-                    self.page = Page::Ending("Putting your settings back");
+                    self.page = Page::Ending(fl!("putting-back"));
                 }
                 (None, Page::WarmUp(_) | Page::Results(_) | Page::ChooseByEye) => self.page = Page::Home,
                 _ => {}
@@ -1195,7 +1193,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = job::keep_current(&self.left_changed, dirs)
                 {
-                    self.notice = Some(not_done("The settings could not be kept.", &reason(&e)));
+                    self.notice = Some(not_done(&fl!("settings-not-kept"), &reason(&e)));
                 }
                 self.recovery_failed = false;
                 return self.look_for_displays();
@@ -1204,15 +1202,14 @@ impl App {
                 self.recovering = false;
                 self.recovery_failed = result.is_err();
                 self.notice = Some(match result {
-                    Ok(()) => "Your monitor settings are back as they were.".into(),
-                    Err(e) => not_done("Not everything could be put back.", &e),
+                    Ok(()) => fl!("settings-back"),
+                    Err(e) => not_done(&fl!("not-all-put-back"), &e),
                 });
                 return self.look_for_displays();
             }
             Message::ImportData => {
                 return cosmic::task::future(async {
-                    let dialog =
-                        file_chooser::open::Dialog::new().title("Choose the installer that came with your Spyder");
+                    let dialog = file_chooser::open::Dialog::new().title(fl!("choose-installer"));
                     let Ok(chosen) = dialog.open_file().await else {
                         return Message::Imported(None);
                     };
@@ -1225,17 +1222,17 @@ impl App {
             }
             Message::Imported(None) => {}
             Message::Imported(Some(Ok(()))) => {
-                self.notice = Some("Spyder data imported.".into());
+                self.notice = Some(fl!("data-imported"));
                 return ask_for_meter();
             }
-            Message::Imported(Some(Err(e))) => self.notice = Some(format!("Nothing was imported. {e}")),
+            Message::Imported(Some(Err(e))) => self.notice = Some(fl!("nothing-imported", why = e)),
             Message::OpenFiles(index) => {
                 if let (Some(dirs), Some(d)) = (&self.dirs, self.displays.get(index)) {
                     let opened = std::process::Command::new("xdg-open")
                         .arg(dirs.data.join(&d.plan.key))
                         .spawn();
                     if let Err(e) = opened {
-                        self.notice = Some(not_saved("The folder could not be opened.", &e));
+                        self.notice = Some(not_saved(&fl!("folder-not-opened"), &e));
                     }
                 }
             }
@@ -1255,16 +1252,11 @@ impl App {
             Message::SetupRead(name, states) => {
                 self.switching = false;
                 if states.is_empty() {
-                    self.notice = Some("No display could be read, so there is nothing to save.".into());
+                    self.notice = Some(fl!("nothing-to-save"));
                 } else if let Some(dirs) = &self.dirs {
                     let silent = self.displays.iter().filter(|d| !states.contains_key(&d.plan.key));
                     let silent: Vec<String> = silent.map(|d| d.plan.sized_name()).collect();
-                    self.notice = (!silent.is_empty()).then(|| {
-                        format!(
-                            "{} did not answer, so its settings were not saved.",
-                            silent.join(" and ")
-                        )
-                    });
+                    self.notice = (!silent.is_empty()).then(|| fl!("did-not-answer", names = words::all_of(&silent)));
                     let added = setup::add(&dirs.data, Setup::new(&name, states.clone()));
                     if added.is_ok() {
                         self.setup_name.clear();
@@ -1291,7 +1283,7 @@ impl App {
             Message::SetupUsed(result) => {
                 self.switching = false;
                 self.stale = true;
-                self.notice = result.err().map(|e| not_done("The setup could not be used.", &e));
+                self.notice = result.err().map(|e| not_done(&fl!("setup-not-used"), &e));
                 self.look_for_left_changed();
             }
             Message::AskRemoveSetup(index) => {
@@ -1326,7 +1318,7 @@ impl App {
                 self.drop_toast();
                 if let Some(dirs) = self.dirs.clone() {
                     if let Err(e) = unfinished::set_undone(&dirs.data, &id, false) {
-                        self.notice = Some(not_saved("Your changes could not be saved.", &e));
+                        self.notice = Some(not_saved(&fl!("changes-not-saved"), &e));
                     }
                     if let Some(waiting) = unfinished::load(&dirs.data, &id).filter(|w| self.all_here(w)) {
                         self.show_result(waiting);
@@ -1336,7 +1328,7 @@ impl App {
             Message::KeptLater(result) => {
                 self.switching = false;
                 self.page = Page::Home;
-                self.notice = result.err().map(|e| not_done("The result could not be kept.", &e));
+                self.notice = result.err().map(|e| not_done(&fl!("result-not-kept"), &e));
                 self.reload_history();
                 self.look_for_left_changed();
                 if self.notice.is_some() {
@@ -1349,7 +1341,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = std::process::Command::new("xdg-open").arg(&dirs.profiles).spawn()
                 {
-                    self.notice = Some(not_saved("The folder could not be opened.", &e));
+                    self.notice = Some(not_saved(&fl!("folder-not-opened"), &e));
                 }
             }
             Message::CopyProfilePath(at) => {
@@ -1375,7 +1367,7 @@ impl App {
                 if let Some(dirs) = &self.dirs
                     && let Err(e) = store::restore_profiles(&dirs.data)
                 {
-                    self.notice = Some(not_saved("The profile could not be put back.", &e));
+                    self.notice = Some(not_saved(&fl!("profile-not-put-back"), &e));
                 }
                 if let Page::Results(results) = &mut self.page {
                     results.look_for_profiles();
@@ -1454,11 +1446,11 @@ impl cosmic::Application for App {
         if flags.demo {
             demo::leave_damaged_recovery(&demo_root.join("restore"));
         }
-        let mut notice = dirs.is_none().then(|| "Your home folder was not found.".to_string());
+        let mut notice = dirs.is_none().then(|| fl!("home-not-found"));
         let settings = match settings_path.as_deref().map(Settings::load) {
             Some(Ok(s)) => s,
             Some(Err(e)) => {
-                notice = Some(not_saved("Your saved choices could not be read.", &e));
+                notice = Some(not_saved(&fl!("choices-not-read"), &e));
                 Settings::default()
             }
             None => Settings::default(),
@@ -1594,13 +1586,13 @@ impl cosmic::Application for App {
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
         let name = self.removing.as_ref()?;
-        let cancel = widget::button::standard("Cancel")
+        let cancel = widget::button::standard(fl!("cancel"))
             .id(DIALOG_CANCEL.clone())
             .on_press(Message::RemoveSetup(false));
         let dialog = widget::dialog()
-            .title(format!("Delete “{name}”?"))
-            .body("This is how your displays were before Meridian. It cannot be brought back.")
-            .primary_action(widget::button::destructive("Delete").on_press(Message::RemoveSetup(true)))
+            .title(fl!("delete-question", name = shared::setup_name(name)))
+            .body(fl!("delete-before-body"))
+            .primary_action(widget::button::destructive(fl!("delete")).on_press(Message::RemoveSetup(true)))
             .secondary_action(cancel);
         Some(keys::space_presses(dialog))
     }
@@ -1663,7 +1655,7 @@ fn centered<'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
 fn ending<'a>(what: &str) -> Element<'a, Message> {
     centered(vec![
         widget::progress_bar::indeterminate_circular().size(40.0).into(),
-        widget::text::title3(format!("{what}…")).into(),
+        widget::text::title3(fl!("ending", what = what)).into(),
     ])
 }
 
@@ -1689,8 +1681,8 @@ impl App {
         });
         run_page(vec![
             self.desk(None, art::Screen::Picture),
-            widget::text::title3("Which display looks right to you?").into(),
-            centered_text("You will adjust the other one until it looks the same."),
+            widget::text::title3(fl!("which-looks-right")).into(),
+            centered_text(fl!("adjust-other")),
             widget::column::with_children(choices.collect::<Vec<_>>())
                 .spacing(theme::spacing().space_xxs)
                 .align_x(Alignment::Center)
@@ -1747,7 +1739,7 @@ impl App {
             Page::WarmUp(_) => Some(self.warm_up_buttons()),
             Page::Running { step, .. } => Some(run_buttons(step)),
             Page::ChooseByEye => {
-                let cancel = widget::button::text("Cancel").on_press(Message::Cancel);
+                let cancel = widget::button::text(fl!("cancel")).on_press(Message::Cancel);
                 let row = widget::row::with_children(vec![widget::space::horizontal().into(), cancel.into()]);
                 Some(row.into())
             }
@@ -1759,18 +1751,18 @@ impl App {
 
     fn warm_up_buttons(&self) -> Element<'_, Message> {
         let start = widget::button::suggested(if self.warm_up_left().is_zero() {
-            "Continue"
+            shared::continue_label()
         } else {
-            "They have been on for a while"
+            fl!("have-been-on")
         });
         button_row(vec![
-            widget::button::text("Cancel").on_press(Message::Cancel).into(),
+            widget::button::text(fl!("cancel")).on_press(Message::Cancel).into(),
             start.on_press(Message::WarmedUp).into(),
         ])
     }
 
     fn comparing<'a>(&'a self, compare: &'a Compare) -> Element<'a, Message> {
-        if let Some(what) = compare.ending {
+        if let Some(what) = &compare.ending {
             return ending(what);
         }
         // With the sliders up, the drawing of the desk would push them out of sight.
@@ -1789,35 +1781,35 @@ impl App {
     }
 
     /// Why nothing can be changed on the displays now, or `None` when it can.
-    fn busy(&self) -> Option<&str> {
+    fn busy(&self) -> Option<String> {
         if self.recovering {
-            return Some("Putting your settings back…");
+            return Some(fl!("putting-back-now"));
         }
         if self.switching {
-            return Some("Setting up the displays…");
+            return Some(fl!("setting-up"));
         }
-        (!self.left_changed.is_empty()).then_some("Put your settings back first.")
+        (!self.left_changed.is_empty()).then(|| fl!("put-back-first"))
     }
 
     /// Why calibration cannot start, or `None` when it can.
-    fn blocked(&self) -> Option<&str> {
+    fn blocked(&self) -> Option<String> {
         if let Some(e) = &self.meter_error {
-            return Some(e);
+            return Some(e.clone());
         }
         if self.recovering {
             return self.busy();
         }
         if self.looked && self.displays.is_empty() {
-            return Some("No display was found.");
+            return Some(fl!("no-display"));
         }
         if !self.meter_plugged {
-            return Some("Needs a colorimeter, a small sensor you put on the screen.");
+            return Some(fl!("needs-colorimeter"));
         }
         if self.meter.is_none() {
             return Some(if self.plugged_at.elapsed() < METER_PATIENCE {
-                "Getting the meter ready…"
+                fl!("meter-getting-ready")
             } else {
-                "The meter does not answer. Unplug it and plug it in again, or restart the computer."
+                fl!("meter-silent")
             });
         }
         self.busy()
@@ -1826,20 +1818,21 @@ impl App {
     fn home(&self) -> Element<'_, Message> {
         let mut page: Vec<Element<'_, Message>> = Vec::new();
         if !self.left_changed.is_empty() {
-            let names: Vec<&str> = self.left_changed.iter().map(|d| d.name.as_str()).collect();
+            let names = self.left_changed.iter().map(|d| shared::display_name(&d.name));
+            let names: Vec<String> = names.collect();
             let idle = !self.recovering;
             let mut buttons: Vec<Element<'_, Message>> = Vec::new();
             if self.recovery_failed {
-                let keep = widget::button::standard("Keep current settings");
+                let keep = widget::button::standard(fl!("keep-current"));
                 buttons.push(keep.on_press_maybe(idle.then_some(Message::KeepCurrent)).into());
             }
-            let back = widget::button::suggested("Put settings back");
+            let back = widget::button::suggested(fl!("put-back"));
             buttons.push(back.on_press_maybe(idle.then_some(Message::Recover)).into());
             page.push(
                 ui::section()
                     .add(
-                        ui::item::builder("Interrupted calibration")
-                            .description(names.join(" and "))
+                        ui::item::builder(fl!("interrupted"))
+                            .description(words::all_of(&names))
                             .control(widget::row::with_children(buttons).spacing(theme::spacing().space_xxs)),
                     )
                     .into(),
@@ -1856,11 +1849,7 @@ impl App {
         if !self.states.is_empty() {
             page.push(self.setups_section());
         }
-        let label = if self.expert {
-            "Hide expert details"
-        } else {
-            "Expert details"
-        };
+        let label = if self.expert { fl!("hide-expert") } else { fl!("expert") };
         page.push(widget::button::text(label).on_press(Message::Expert).into());
         if self.expert {
             page.push(self.target_section());
@@ -1900,38 +1889,35 @@ impl App {
 
     fn goal_section(&self) -> Element<'_, Message> {
         let s = &self.settings;
-        let cards = Goal::ALL
-            .iter()
-            .zip(words::GOALS)
-            .enumerate()
-            .map(|(i, (goal, name))| -> Element<'_, Message> {
-                // With no meter there is nothing a goal could be chosen for.
-                let usable = self.meter_plugged;
-                let picture = widget::svg(art::goal(*goal))
-                    .opacity(if usable { 1.0 } else { 0.4 })
-                    .width(Length::Fill);
-                let chosen = *goal == s.goal;
-                let label = if chosen {
-                    widget::text::heading(name)
-                } else {
-                    widget::text::body(name)
-                };
-                let label = label.align_x(Alignment::Center);
-                // The default class puts a filled shape behind the picture.
-                let card = widget::button::custom_image_button(picture, None)
-                    .class(art::card_style(chosen))
-                    .selected(chosen)
-                    .on_press_maybe(usable.then_some(Message::Goal(i)))
-                    .width(Length::Fill);
-                let card = widget::container(card).max_width(art::CARD.0);
-                widget::column::with_children(vec![card.into(), label.into()])
-                    .spacing(theme::spacing().space_xxs)
-                    .align_x(Alignment::Center)
-                    .width(Length::Fill)
-                    .into()
-            });
+        let cards = Goal::ALL.iter().enumerate().map(|(i, goal)| -> Element<'_, Message> {
+            let name = words::goal_name(*goal);
+            // With no meter there is nothing a goal could be chosen for.
+            let usable = self.meter_plugged;
+            let picture = widget::svg(art::goal(*goal))
+                .opacity(if usable { 1.0 } else { 0.4 })
+                .width(Length::Fill);
+            let chosen = *goal == s.goal;
+            let label = if chosen {
+                widget::text::heading(name)
+            } else {
+                widget::text::body(name)
+            };
+            let label = label.align_x(Alignment::Center);
+            // The default class puts a filled shape behind the picture.
+            let card = widget::button::custom_image_button(picture, None)
+                .class(art::card_style(chosen))
+                .selected(chosen)
+                .on_press_maybe(usable.then_some(Message::Goal(i)))
+                .width(Length::Fill);
+            let card = widget::container(card).max_width(art::CARD.0);
+            widget::column::with_children(vec![card.into(), label.into()])
+                .spacing(theme::spacing().space_xxs)
+                .align_x(Alignment::Center)
+                .width(Length::Fill)
+                .into()
+        });
         let goals = widget::column::with_children(vec![
-            widget::text::heading("Calibrate for").into(),
+            widget::text::heading(fl!("calibrate-for")).into(),
             widget::row::with_children(cards.collect::<Vec<_>>())
                 .spacing(theme::spacing().space_xs)
                 .into(),
@@ -1942,24 +1928,25 @@ impl App {
         .width(Length::Fill);
         let chosen = s.target().luminance;
         let mut about = words::brightness(chosen, s.goal.target().luminance);
-        about.push_str(", from the next calibration on");
+        about = fl!("brightness-next", brightness = about);
         let brightness = widget::slider(80..=300, chosen.round() as i32, Message::Luminance)
             .step(10)
             .width(Length::Fixed(200.0));
-        let mut section = ui::section()
-            .add(goals)
-            .add(ui::item::builder("Brightness").description(about).control(brightness));
+        let mut section = ui::section().add(goals).add(
+            ui::item::builder(shared::brightness())
+                .description(about)
+                .control(brightness),
+        );
         if self.displays.len() > 1 {
-            let mut item = ui::item::builder("Make my displays match");
+            let mut item = ui::item::builder(fl!("match-displays"));
             if s.matching && s.goal == Goal::Vivid {
-                item = item
-                    .description("Brightness and white will match. The display with more color will stay more vivid.");
+                item = item.description(fl!("match-vivid-note"));
             }
             section = section.add(item.toggler(s.matching, Message::Matching));
             if s.matching && self.seen_alike {
                 section = section.add(
-                    ui::item::builder("Follow my match by eye")
-                        .description("Calibrating aims at what looked the same to you, not at equal readings.")
+                    ui::item::builder(fl!("follow-by-eye"))
+                        .description(fl!("follow-by-eye-detail"))
                         .toggler(s.as_seen, Message::AsSeen),
                 );
             }
@@ -1968,9 +1955,9 @@ impl App {
     }
 
     fn displays_section(&self) -> Element<'_, Message> {
-        let mut section = ui::section().title("Displays");
+        let mut section = ui::section().title(fl!("displays"));
         if !self.looked {
-            return section.add(widget::text::body("Looking for displays…")).into();
+            return section.add(widget::text::body(fl!("looking-for-displays"))).into();
         }
         let ready = self.blocked().is_none();
         let together = self.settings.matching && self.displays.len() > 1;
@@ -1987,8 +1974,12 @@ impl App {
                 );
             }
             if d.history.iter().any(|r| r.kind == Kind::Calibration) {
-                buttons.push(widget::button::text("Results").on_press(Message::Results(i)).into());
-                let check = widget::button::standard("Check");
+                buttons.push(
+                    widget::button::text(fl!("results"))
+                        .on_press(Message::Results(i))
+                        .into(),
+                );
+                let check = widget::button::standard(fl!("check"));
                 buttons.push(check.on_press_maybe(ready.then_some(Message::Check(i))).into());
             }
             let alone = together && self.reference(i).is_some();
@@ -1996,9 +1987,9 @@ impl App {
                 // The missing file is the one main thing while it is missing, and calibrating
                 // all of them while they are to match.
                 let calibrate = if alone || self.needs_import() {
-                    widget::button::standard("Calibrate…")
+                    widget::button::standard(fl!("calibrate"))
                 } else {
-                    widget::button::suggested("Calibrate…")
+                    widget::button::suggested(fl!("calibrate"))
                 };
                 buttons.push(
                     calibrate
@@ -2016,16 +2007,16 @@ impl App {
             );
         }
         if self.displays.len() > 1 {
-            let start = widget::button::standard("Match by eye…");
+            let start = widget::button::standard(fl!("match-by-eye"));
             let any = self.displays.iter().any(|d| self.adjustable(&d.plan.key));
             let ready = any && self.busy().is_none();
             let start = if any { start } else { grayed(start) };
             section = section.add(
-                ui::item::builder("Still look different, or no meter?")
+                ui::item::builder(fl!("match-by-eye-title"))
                     .description(if any {
-                        "Adjust one display until it looks like the other."
+                        fl!("match-by-eye-detail")
                     } else {
-                        "These displays can’t be adjusted from the computer. Look for “DDC/CI” in the monitor’s own menu and turn it on."
+                        fl!("match-by-eye-blocked")
                     })
                     .control(start.on_press_maybe(ready.then_some(Message::ByEye))),
             );
@@ -2034,28 +2025,29 @@ impl App {
             let calibration = store::calibration_for(&d.history, self.states.get(&d.plan.key));
             calibration.is_none_or(|c| words::left_off(c).is_none())
         });
-        let desktop = ui::item::builder("Colors on the whole desktop").description(if all_set {
-            "White and brightness apply everywhere. The color profile applies in apps that use one."
+        let desktop = ui::item::builder(fl!("whole-desktop")).description(if all_set {
+            fl!("whole-desktop-all")
         } else {
-            "The color profile applies in apps that use one."
+            fl!("whole-desktop-some")
         });
         let left = self.left_behind();
         if !left.is_empty() {
-            let names: Vec<&str> = left.iter().map(|(name, _)| name.as_str()).collect();
-            let what = if names.len() == 1 { "profile" } else { "profiles" };
-            let remove = widget::button::standard(format!("Remove {what} of {}", names.join(" and ")))
-                .on_press(Message::RemoveProfiles);
-            section = section
-                .add(ui::item::builder("Apps still using the Meridian profile will show wrong colors").control(remove));
+            let names: Vec<String> = left.iter().map(|(name, _)| shared::display_name(name)).collect();
+            let label = match names.len() {
+                1 => fl!("remove-profile-of", names = words::all_of(&names)),
+                _ => fl!("remove-profiles-of", names = words::all_of(&names)),
+            };
+            let remove = widget::button::standard(label).on_press(Message::RemoveProfiles);
+            section = section.add(ui::item::builder(fl!("wrong-colors")).control(remove));
         }
         let help = widget::button::icon(widget::icon::from_name("dialog-information-symbolic")).on_press(Message::Help);
         section = section.add(desktop.control(help));
         if self.help {
             let lines = [
-                "Apps that use profiles include GIMP, darktable and Krita.",
-                "In those apps, choose the Meridian profile for each display.",
-                "GIMP: Edit, Preferences, Color Management.",
-                "COSMIC does not apply profiles to other windows yet.",
+                fl!("help-apps"),
+                fl!("help-choose"),
+                fl!("help-gimp"),
+                fl!("help-cosmic"),
             ];
             let lines: Vec<Element<'_, Message>> = lines
                 .iter()
@@ -2069,39 +2061,39 @@ impl App {
     /// Monitor settings to go back to with one press.
     fn setups_section(&self) -> Element<'_, Message> {
         let idle = self.busy().is_none();
-        let mut section = ui::section().title("Setups");
+        let mut section = ui::section().title(fl!("setups"));
         let plans: Vec<&DisplayPlan> = self.displays.iter().map(|d| &d.plan).collect();
         for (i, setup) in self.setups.iter().enumerate() {
             let this = if setup.in_use(&self.states) {
-                widget::text::body("In use").into()
+                widget::text::body(fl!("in-use")).into()
             } else {
-                let choose = widget::button::standard("Use");
+                let choose = widget::button::standard(fl!("use"));
                 choose.on_press_maybe(idle.then_some(Message::UseSetup(i))).into()
             };
             let remove = widget::button::icon(widget::icon::from_name("edit-delete-symbolic"));
             let remove = widget::tooltip(
                 remove.on_press_maybe(idle.then_some(Message::AskRemoveSetup(i))),
-                widget::text::body("Delete this setup"),
+                widget::text::body(fl!("delete-this-setup")),
                 widget::tooltip::Position::Top,
             );
             let controls = widget::row::with_children(vec![this, remove.into()])
                 .spacing(theme::spacing().space_xxs)
                 .align_y(Alignment::Center);
             section = section.add(
-                ui::item::builder(setup.name.as_str())
+                ui::item::builder(shared::setup_name(&setup.name))
                     .description(words::setup(setup, &plans))
                     .control(controls),
             );
         }
         let name = self.setup_name.trim();
         let save = if self.setups.iter().any(|s| s.name == name) {
-            "Replace"
+            fl!("replace")
         } else {
-            "Save"
+            fl!("save")
         };
         let ready = idle && !name.is_empty();
         let controls = widget::row::with_children(vec![
-            widget::text_input("Name", self.setup_name.as_str())
+            widget::text_input(fl!("name"), self.setup_name.as_str())
                 .on_input(Message::SetupName)
                 .on_submit_maybe(ready.then_some(|_| Message::SaveSetup))
                 .width(Length::Fixed(150.0))
@@ -2109,13 +2101,12 @@ impl App {
             if ready {
                 widget::button::standard(save)
             } else {
-                grayed(widget::button::standard(save))
+                grayed(widget::button::standard(save.clone()))
             }
             .on_press_maybe(ready.then_some(Message::SaveSetup))
             .into(),
         ]);
-        let now = ui::item::builder("Save how the displays are set now")
-            .description("Brightness and color, to come back to later");
+        let now = ui::item::builder(fl!("save-now")).description(fl!("save-now-detail"));
         section
             .add(now.control(controls.spacing(theme::spacing().space_xxs).align_y(Alignment::Center)))
             .into()
@@ -2134,10 +2125,14 @@ impl App {
 
     fn toast<'a>(&self, toast: &'a Toast) -> Element<'a, Message> {
         let (said, back, message) = match toast {
-            Toast::Deleted(said) => (said.as_str(), "Undo", Message::UndoRemove),
-            Toast::Undone(_) => ("Calibration undone", "Bring back", Message::BringBack),
-            Toast::Kept => ("Calibration kept", "Show profile in Files", Message::ShowProfiles),
-            Toast::ProfileRemoved => ("Profile removed", "Undo", Message::UndoProfiles),
+            Toast::Deleted(said) => (said.clone(), fl!("undo"), Message::UndoRemove),
+            Toast::Undone(_) => (fl!("calibration-undone"), fl!("bring-back"), Message::BringBack),
+            Toast::Kept => (
+                fl!("calibration-kept"),
+                fl!("show-profile-in-files"),
+                Message::ShowProfiles,
+            ),
+            Toast::ProfileRemoved => (fl!("profile-removed"), fl!("undo"), Message::UndoProfiles),
         };
         let spacing = cosmic::theme::active().cosmic().spacing;
         let buttons = widget::row::with_children(vec![
@@ -2169,22 +2164,20 @@ impl App {
     fn calibrate_row(&self) -> Element<'_, Message> {
         let blocked = self.blocked();
         let needs_import = self.needs_import();
-        let meter = match (&self.meter, blocked) {
-            (_, Some(why)) => why.to_string(),
-            (Some(_), None) if needs_import => {
-                "Your Spyder needs a file from its installer to measure accurately".into()
-            }
-            (Some(m), None) => format!("{} is connected", m.name),
+        let meter = match (&self.meter, &blocked) {
+            (_, Some(why)) => why.clone(),
+            (Some(_), None) if needs_import => fl!("needs-maker-file"),
+            (Some(m), None) => fl!("meter-connected", name = m.name.as_str()),
             (None, None) => String::new(),
         };
         let mut row: Vec<Element<'_, Message>> = vec![widget::text::body(meter).width(Length::Fill).into()];
         let together = self.settings.matching || self.displays.len() == 1;
         if together {
             let label = match self.displays.len() {
-                _ if needs_import => "Calibrate without it…",
-                0 | 1 => "Calibrate…",
-                2 => "Calibrate both displays…",
-                _ => "Calibrate all displays…",
+                _ if needs_import => fl!("calibrate-without"),
+                0 | 1 => fl!("calibrate"),
+                2 => fl!("calibrate-both"),
+                _ => fl!("calibrate-all"),
             };
             let start = if needs_import {
                 widget::button::standard(label)
@@ -2198,12 +2191,12 @@ impl App {
             );
         }
         if !self.meter_plugged {
-            let which = widget::button::link("Which ones work").on_press(Message::OpenLink(METERS.into()));
+            let which = widget::button::link(fl!("which-ones-work")).on_press(Message::OpenLink(METERS.into()));
             row.push(which.into());
         }
         if needs_import {
             row.push(
-                widget::button::suggested("Choose file…")
+                widget::button::suggested(fl!("choose-file"))
                     .on_press(Message::ImportData)
                     .into(),
             );
@@ -2215,20 +2208,18 @@ impl App {
     }
 
     fn target_section(&self) -> Element<'_, Message> {
-        const NAMES: [&str; 4] = [WHITES[0].0, WHITES[1].0, WHITES[2].0, WHITES[3].0];
-        const COUNTS: [&str; 2] = [PATCH_COUNTS[0].0, PATCH_COUNTS[1].0];
         let target = self.settings.target();
-        let white = WHITES.iter().position(|(_, w)| *w == target.white);
+        let white = WHITES.iter().position(|w| *w == target.white);
         let level = target.luminance.round() as i32;
         let mut section = ui::section()
-            .title(format!("Target for {}", words::goal_name(self.settings.goal)))
+            .title(fl!("target-for", goal = words::goal_name(self.settings.goal)))
             .add(ui::item(
-                "White point",
-                widget::dropdown(NAMES.as_slice(), white, Message::White),
+                fl!("white-point"),
+                widget::dropdown(words::white_names(), white, Message::White),
             ))
             .add(
-                ui::item::builder("Brightness")
-                    .description("In cd/m²")
+                ui::item::builder(shared::brightness())
+                    .description(fl!("in-cd"))
                     .control(widget::spin_button(
                         level.to_string(),
                         level,
@@ -2239,30 +2230,30 @@ impl App {
                     )),
             )
             .add(ui::item(
-                "Color range",
+                fl!("color-range"),
                 widget::text::body(match target.gamut {
-                    Gamut::Native => "Everything the display has",
-                    Gamut::Srgb => "sRGB, where the monitor has that mode",
+                    Gamut::Native => fl!("everything-the-display-has"),
+                    Gamut::Srgb => fl!("srgb-where"),
                 }),
             ))
             .add(
-                ui::item::builder("Measurement")
-                    .description(format!("{} color patches", self.settings.patches()))
+                ui::item::builder(fl!("measurement"))
+                    .description(fl!("color-patches", count = self.settings.patches()))
                     .control(widget::dropdown(
-                        COUNTS.as_slice(),
+                        words::patch_names(),
                         Some(usize::from(self.settings.thorough)),
                         Message::Thorough,
                     )),
             );
         if self.settings.is_custom() {
             let title = if self.settings.default_moved_on() {
-                "You changed these numbers, and the default has changed since"
+                fl!("changed-and-default-moved")
             } else {
-                "You changed these numbers"
+                fl!("changed")
             };
             section = section.add(ui::item(
                 title,
-                widget::button::standard("Use default").on_press(Message::DefaultTarget),
+                widget::button::standard(fl!("use-default")).on_press(Message::DefaultTarget),
             ));
         }
         section.into()
@@ -2270,67 +2261,83 @@ impl App {
 
     fn measured_section(&self, index: usize) -> Element<'_, Message> {
         let d = &self.displays[index];
-        let mut section = ui::section().title(d.plan.name.as_str());
+        let mut section = ui::section().title(shared::display_name(&d.plan.name));
         if let Some(m) = &self.meter {
             let names: Vec<String> = m.display_types.iter().map(|t| t.name.clone()).collect();
             let letter = self.meter_type_for(d, None);
             let selected = m.display_types.iter().position(|t| t.letter == letter);
             section = section.add(ui::item(
-                "Backlight",
+                fl!("backlight"),
                 widget::dropdown(names, selected, move |i| Message::MeterType(index, i)),
             ));
         }
-        let value = |name: &'static str, text: String| ui::item(name, widget::text::body(text));
+        let value = |name: String, text: String| ui::item(name, widget::text::body(text));
         if let Some(r) = d.history.last() {
             section = section
                 .add(value(
-                    "White",
-                    format!(
-                        "{}, {:.4} from target",
-                        words::chromaticity(r.white_point()),
-                        r.delta_uv
+                    fl!("white"),
+                    fl!(
+                        "from-target",
+                        color = words::chromaticity(r.white_point()),
+                        distance = format!("{:.4}", r.delta_uv)
                     ),
                 ))
                 .add(value(
-                    "Brightness",
-                    format!("{:.0} cd/m², aimed for {:.0}", r.white.y, r.target.luminance),
+                    shared::brightness(),
+                    fl!(
+                        "luminance-aimed",
+                        shown = format!("{:.0}", r.white.y),
+                        aimed = format!("{:.0}", r.target.luminance)
+                    ),
                 ))
                 .add(value(
-                    "Color error (ΔE2000)",
-                    format!("{:.1} average, {:.1} worst", r.accuracy.average, r.accuracy.worst),
+                    fl!("color-error"),
+                    fl!(
+                        "color-error-value",
+                        average = format!("{:.1}", r.accuracy.average),
+                        worst = format!("{:.1}", r.accuracy.worst)
+                    ),
                 ));
             if let (Some(b), Some([red, green, blue])) = (r.brightness, r.gains) {
                 section = section.add(value(
-                    "Monitor settings",
-                    format!("Brightness {b}, gains {red}/{green}/{blue}"),
+                    fl!("monitor-settings"),
+                    fl!(
+                        "monitor-settings-value",
+                        brightness = b.to_string(),
+                        red = red.to_string(),
+                        green = green.to_string(),
+                        blue = blue.to_string()
+                    ),
                 ));
             }
         }
         if d.history.len() > 1 {
             let lines = d.history.iter().rev().take(8).map(|r| -> Element<'_, Message> {
-                let kind = if r.kind == Kind::Check { "Check" } else { "Calibration" };
                 let when = words::age(r.taken_at, now());
+                let told = if r.kind == Kind::Check {
+                    fl!("history-check", when = when)
+                } else {
+                    fl!("history-calibration", when = when)
+                };
                 widget::row::with_children(vec![
-                    widget::text::caption(format!("{kind}, {when}"))
-                        .width(Length::Fill)
-                        .into(),
-                    widget::text::caption(format!("ΔE {:.1}", r.accuracy.average))
+                    widget::text::caption(told).width(Length::Fill).into(),
+                    widget::text::caption(fl!("delta-e", value = format!("{:.1}", r.accuracy.average)))
                         .width(64)
                         .into(),
-                    widget::text::caption(format!("{:.0} cd/m²", r.white.y))
+                    widget::text::caption(fl!("luminance", value = format!("{:.0}", r.white.y)))
                         .width(80)
                         .into(),
                 ])
                 .into()
             });
-            let head: Element<'_, Message> = widget::text::body("History").into();
+            let head: Element<'_, Message> = widget::text::body(fl!("history")).into();
             let rows: Vec<Element<'_, Message>> = std::iter::once(head).chain(lines).collect();
             section = section.add(widget::column::with_children(rows).spacing(theme::spacing().space_xxs));
         }
         if !d.history.is_empty() {
             section = section.add(ui::item(
-                "Measurement files",
-                widget::button::standard("Open folder").on_press(Message::OpenFiles(index)),
+                fl!("measurement-files"),
+                widget::button::standard(fl!("open-folder")).on_press(Message::OpenFiles(index)),
             ));
         }
         section.into()
@@ -2341,11 +2348,11 @@ impl App {
             return String::new();
         };
         let displays = plan.displays.len();
-        let time = words::about_minutes(session::usual_time(plan) * displays as u32).to_lowercase();
+        let minutes = words::minutes(session::usual_time(plan) * displays as u32);
         match displays {
-            1 => format!("Then {time}."),
-            2 => format!("Then {time} for both displays."),
-            _ => format!("Then {time} for all displays."),
+            1 => fl!("then-one-display", minutes = minutes),
+            2 => fl!("then-two-displays", minutes = minutes),
+            _ => fl!("then-all-displays", minutes = minutes),
         }
     }
 
@@ -2353,8 +2360,8 @@ impl App {
         let left = self.warm_up_left();
         let seconds = left.as_secs();
         centered(vec![
-            widget::text::title2("Let your displays warm up").into(),
-            centered_text("Colors shift for the first 15 minutes after a display turns on."),
+            widget::text::title2(fl!("warm-up-title")).into(),
+            centered_text(fl!("warm-up-why")),
             widget::text::title1(format!("{}:{:02}", seconds / 60, seconds % 60)).into(),
             centered_text(self.time_after_warm_up()),
             bar(1.0 - left.as_secs_f32() / WARM_UP.as_secs_f32()),
@@ -2363,14 +2370,14 @@ impl App {
 
     fn zeroing(&self, how: &Zeroing, failed: bool) -> Element<'_, Message> {
         let mut parts = vec![self.desk(None, art::Screen::Picture)];
-        parts.push(widget::text::title3("Zero the meter first").into());
+        parts.push(widget::text::title3(fl!("zero-title")).into());
         if failed {
-            parts.push(widget::warning("That did not work. Check the meter and try again.").into());
+            parts.push(widget::warning(fl!("zero-failed")).into());
         }
         parts.push(centered_text(match how {
-            Zeroing::Dark => "Put its cap on, or set it on its base. No light should reach it.".to_string(),
-            Zeroing::Tile => "Set it on its own white tile.".to_string(),
-            Zeroing::Dial => "Turn its dial to the calibration mark.".to_string(),
+            Zeroing::Dark => fl!("zero-dark"),
+            Zeroing::Tile => fl!("zero-tile"),
+            Zeroing::Dial => fl!("zero-dial"),
             Zeroing::Other(words) => words.clone(),
         }));
         run_page(parts)
@@ -2391,63 +2398,58 @@ impl App {
         let mut parts = vec![self.desk(on.map(|d| d.key.as_str()), screen)];
         if let Step::Place { trouble } = step {
             let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost | Trouble::Changed));
-            let back = if again { "back on" } else { "on" };
-            parts.push(
-                widget::text::title3(format!("Put the meter {back} the {name}"))
-                    .align_x(Alignment::Center)
-                    .into(),
-            );
+            let put = if again {
+                fl!("put-meter-back-on", name = name.as_str())
+            } else {
+                fl!("put-meter-on", name = name.as_str())
+            };
+            parts.push(widget::text::title3(put).align_x(Alignment::Center).into());
             let wrong = trouble.map(|t| match t {
-                Trouble::NotSeen => {
-                    "The meter did not see this display. Check that it is on this one, facing the glass."
-                }
-                Trouble::NoMeter => "The meter did not answer. Check that it is plugged in.",
-                Trouble::Moved => "White has changed: the meter moved, or the display did.",
-                Trouble::Changed => {
-                    "White is still different with the meter back. Try again, or measure this display again."
-                }
-                Trouble::Lost => "The meter was disconnected. Plug it in, put it back, then continue.",
+                Trouble::NotSeen => fl!("not-seen"),
+                Trouble::NoMeter => fl!("no-meter"),
+                Trouble::Moved => fl!("moved"),
+                Trouble::Changed => fl!("still-different"),
+                Trouble::Lost => fl!("lost"),
             });
             parts.extend(wrong.map(|w| widget::warning(w).into()));
-            parts.push(centered_text(
-                "Near the middle, flat against the glass. Tilt the screen back a little so the meter rests on it.",
-            ));
+            parts.push(centered_text(fl!("place-meter")));
             if !again {
-                parts.push(centered_text(format!(
-                    "Then press Start. The screen will fill with changing colors. {} for this display.",
-                    words::about_minutes(self.run_time)
-                )));
+                let time = words::about_minutes(self.run_time);
+                parts.push(centered_text(fl!("then-start", time = time)));
             }
             return run_page(parts);
         }
         if self.working_on.len() > 1 {
-            let at = format!("{name}, display {} of {}", display + 1, self.working_on.len());
+            let at = fl!(
+                "display-of",
+                name = name.as_str(),
+                at = ((display + 1) as i64),
+                count = self.working_on.len()
+            );
             parts.push(widget::text::caption(at).into());
         }
         let title = match step {
-            Step::Place { .. } | Step::Zero { .. } | Step::Starting => "Getting the meter ready",
-            Step::Adjust => "Adjusting brightness and color",
-            Step::Guide { colors: true, .. } => "Adjust the monitor's own controls",
-            Step::Guide { colors: false, .. } => "Adjust the brightness",
-            Step::Measure { .. } => "Measuring colors",
-            Step::Profile => "Building the color profile",
-            Step::Verify { .. } => "Checking the result",
+            Step::Place { .. } | Step::Zero { .. } | Step::Starting => fl!("getting-ready"),
+            Step::Adjust => shared::adjusting(),
+            Step::Guide { colors: true, .. } => fl!("adjust-controls"),
+            Step::Guide { colors: false, .. } => fl!("adjust-brightness"),
+            Step::Measure { .. } => fl!("measuring-colors"),
+            Step::Profile => fl!("building-profile"),
+            Step::Verify { .. } => fl!("checking-result"),
         };
         parts.push(widget::text::title3(title).into());
         if let Step::Guide { balance, colors } = step {
             parts.push(widget::text::title4(balance.advice(*colors)).into());
             parts.push(guide_bars(balance, *colors));
             parts.push(centered_text(if *colors {
-                "Use the buttons on the monitor. Center every bar, then continue."
+                fl!("guide-colors")
             } else if on.is_some_and(DisplayPlan::built_in) {
-                "Use the brightness keys until the bar is in the middle, then continue."
+                fl!("guide-keys")
             } else {
-                "Use the monitor's buttons until the bar is in the middle, then continue."
+                fl!("guide-buttons")
             }));
             if !on.is_some_and(DisplayPlan::built_in) {
-                parts.push(
-                    widget::warning("Write down the monitor's settings first. Meridian can't put them back.").into(),
-                );
+                parts.push(widget::warning(fl!("write-down")).into());
             }
         } else {
             let now = Instant::now();
@@ -2466,24 +2468,24 @@ fn button_row(buttons: Vec<Element<'_, Message>>) -> Element<'_, Message> {
 
 /// What can be pressed at a step of a run.
 fn run_buttons<'a>(step: &Step) -> Element<'a, Message> {
-    let cancel = widget::button::standard("Cancel").on_press(Message::Cancel);
+    let cancel = widget::button::standard(fl!("cancel")).on_press(Message::Cancel);
     let next = |label| widget::button::suggested(label).on_press(Message::Command(Command::Continue));
     let mut row: Vec<Element<'a, Message>> = Vec::new();
     match step {
-        Step::Zero { .. } => row.extend([cancel.into(), next("Continue").into()]),
+        Step::Zero { .. } => row.extend([cancel.into(), next(shared::continue_label()).into()]),
         Step::Place { trouble } => {
             let again = matches!(trouble, Some(Trouble::Moved | Trouble::Lost | Trouble::Changed));
             let changed = *trouble == Some(Trouble::Changed);
             row.push(cancel.into());
             if changed {
-                let over = widget::button::standard("Measure this display again");
+                let over = widget::button::standard(fl!("measure-display-again"));
                 row.push(over.on_press(Message::Command(Command::StartOver)).into());
             }
             row.push(
                 next(match (changed, again) {
-                    (true, _) => "Try again",
-                    (false, true) => "Continue",
-                    (false, false) => "The meter is in place. Start",
+                    (true, _) => fl!("try-again"),
+                    (false, true) => shared::continue_label(),
+                    (false, false) => fl!("meter-in-place"),
                 })
                 .into(),
             );
@@ -2491,10 +2493,10 @@ fn run_buttons<'a>(step: &Step) -> Element<'a, Message> {
         Step::Guide { colors, .. } => {
             row.push(cancel.into());
             if *colors {
-                let none = widget::button::standard("No color controls");
+                let none = widget::button::standard(shared::no_color_controls());
                 row.push(none.on_press(Message::Command(Command::BrightnessOnly)).into());
             }
-            row.push(next("Continue").into());
+            row.push(next(shared::continue_label()).into());
         }
         _ => row.push(cancel.into()),
     }
@@ -2517,10 +2519,10 @@ fn run_page(mut parts: Vec<Element<'_, Message>>) -> Element<'_, Message> {
 /// One bar per control, full at twice the target, so on target is the middle.
 fn guide_bars<'a>(b: &Balance, colors: bool) -> Element<'a, Message> {
     let rows: Vec<Element<'a, Message>> = [
-        ("Red", b.rgb[0], 4.0),
-        ("Green", b.rgb[1], 4.0),
-        ("Blue", b.rgb[2], 4.0),
-        ("Brightness", b.luminance, 1.0),
+        (shared::red(), b.rgb[0], 4.0),
+        (shared::green(), b.rgb[1], 4.0),
+        (shared::blue(), b.rgb[2], 4.0),
+        (shared::brightness(), b.luminance, 1.0),
     ]
     .into_iter()
     .skip(if colors { 0 } else { 3 })
@@ -2766,7 +2768,7 @@ mod tests {
             "Twin".into(),
             words::tests::record(1, Kind::Calibration),
         )];
-        app.page = Page::Results(Results::new("Calibration finished", shown, true));
+        app.page = Page::Results(Results::new("Calibration finished".into(), shown, true));
         let _ = app.update(Message::MeasureAgain);
         assert!(matches!(&app.page, Page::WarmUp(plan) if plan.displays.len() == 1 && plan.displays[0].key == second));
     }
@@ -2825,7 +2827,10 @@ mod tests {
             let Page::Results(results) = &app.page else {
                 panic!("no result")
             };
-            assert_eq!(results.note.is_some_and(|n| n.contains("still changed")), changed);
+            assert_eq!(
+                results.note.as_ref().is_some_and(|n| n.contains("still changed")),
+                changed
+            );
         }
     }
 
@@ -2846,7 +2851,7 @@ mod tests {
     fn a_meter_that_never_answers_is_said_to() {
         let (mut app, _temp) = app("silent");
         app.meter = None;
-        assert_eq!(app.blocked(), Some("Getting the meter ready…"));
+        assert_eq!(app.blocked().as_deref(), Some("Getting the meter ready…"));
         app.plugged_at = Instant::now() - METER_PATIENCE;
         assert!(
             app.blocked()

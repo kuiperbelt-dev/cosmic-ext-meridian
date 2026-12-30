@@ -126,7 +126,7 @@ pub fn import_maker_data(installer: &std::path::Path) -> Result<(), String> {
         .output()
         .map_err(|e| {
             cosmic_ext_log::error!("argyll-failed", "Argyll's oeminst could not be started: {:?}", e.kind());
-            "A part is missing. Install Meridian again.".to_string()
+            fl!("part-missing")
         })?;
     if out.status.success() {
         return Ok(());
@@ -135,9 +135,9 @@ pub fn import_maker_data(installer: &std::path::Path) -> Result<(), String> {
     let said = String::from_utf8_lossy(&said);
     cosmic_ext_log::error!("import-failed", "Argyll's oeminst failed, code {:?}", out.status.code());
     Err(if said.contains("No space left") {
-        "The disk is full.".into()
+        fl!("disk-full")
     } else {
-        "This file holds no data for the meter.".into()
+        fl!("no-meter-data")
     })
 }
 

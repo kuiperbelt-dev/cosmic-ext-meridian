@@ -11,14 +11,16 @@ use meridian_hw::spotread::DisplayType;
 use meridian_hw::store::xdg_dir;
 use serde::{Deserialize, Serialize};
 
-pub const WHITES: [(&str, Chromaticity); 4] = [
-    ("D50, warm, for print", D50),
-    ("D55", Chromaticity { x: 0.3324, y: 0.3474 }),
-    ("D65, standard", D65),
-    ("D75, cool", Chromaticity { x: 0.2990, y: 0.3149 }),
+/// D50, D55, D65 and D75.
+pub const WHITES: [Chromaticity; 4] = [
+    D50,
+    Chromaticity { x: 0.3324, y: 0.3474 },
+    D65,
+    Chromaticity { x: 0.2990, y: 0.3149 },
 ];
 
-pub const PATCH_COUNTS: [(&str, usize); 2] = [("Fast", 90), ("Thorough", 400)];
+/// Fast and thorough.
+pub const PATCH_COUNTS: [usize; 2] = [90, 400];
 
 /// A goal's numbers as the user changed them, with the default they were changed from, so a
 /// later change to the default can be offered instead of hidden.
@@ -114,7 +116,7 @@ impl Settings {
     }
 
     pub fn patches(&self) -> usize {
-        PATCH_COUNTS[usize::from(self.thorough)].1
+        PATCH_COUNTS[usize::from(self.thorough)]
     }
 
     /// The display type the user picked for this display.

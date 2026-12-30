@@ -13,7 +13,7 @@ use crate::{Message, words};
 
 /// Measurements to look at, each with its display's name.
 pub struct Results {
-    title: &'static str,
+    title: String,
     shown: Vec<(String, Record)>,
     /// Each shown display's key, which tells identical monitors apart.
     keys: Vec<String>,
@@ -24,7 +24,7 @@ pub struct Results {
     /// Whether each display's profile is in the folder apps read.
     installed: Vec<bool>,
     /// What Keep does, where the measuring is long over.
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
     /// A sample of each display's line, then of sRGB's.
     legends: Vec<Handle>,
 }
@@ -53,7 +53,7 @@ impl Results {
     }
 
     /// `shown` holds each display's key, name and measurements.
-    pub fn new(title: &'static str, shown: Vec<(String, String, Record)>, undecided: bool) -> Self {
+    pub fn new(title: String, shown: Vec<(String, String, Record)>, undecided: bool) -> Self {
         let keys = shown.iter().map(|(key, ..)| key.clone()).collect();
         let shown: Vec<(String, Record)> = shown.into_iter().map(|(_, name, r)| (name, r)).collect();
         let triangles: Vec<_> = shown
@@ -88,25 +88,25 @@ pub fn buttons(results: &Results) -> Element<'_, Message> {
     let answer = |command| Message::Command(command);
     let mut row: Vec<Element<'_, Message>> = Vec::new();
     if results.undecided {
-        let undo = widget::button::standard("Undo").on_press(answer(Command::Undo));
+        let undo = widget::button::standard(fl!("undo")).on_press(answer(Command::Undo));
         row.push(undo.into());
         row.push(widget::space::horizontal().into());
         let keep = answer(Command::Keep);
         if results.shown.iter().any(|(_, r)| r.very_bad()) {
-            row.push(widget::button::standard("Keep anyway").on_press(keep).into());
-            let again = widget::button::suggested("Measure again");
+            row.push(widget::button::standard(fl!("keep-anyway")).on_press(keep).into());
+            let again = widget::button::suggested(fl!("measure-again"));
             row.push(again.on_press(Message::MeasureAgain).into());
         } else {
-            row.push(widget::button::suggested("Keep").on_press(keep).into());
+            row.push(widget::button::suggested(fl!("keep")).on_press(keep).into());
         }
     } else {
         row.push(widget::space::horizontal().into());
         if results.shown.iter().any(|(_, r)| drifted(r)) {
-            row.push(widget::button::standard("Done").on_press(Message::Dismiss).into());
-            let again = widget::button::suggested("Calibrate again");
+            row.push(widget::button::standard(fl!("done")).on_press(Message::Dismiss).into());
+            let again = widget::button::suggested(fl!("calibrate-again"));
             row.push(again.on_press(Message::CalibrateAgain).into());
         } else {
-            row.push(widget::button::suggested("Done").on_press(Message::Dismiss).into());
+            row.push(widget::button::suggested(fl!("done")).on_press(Message::Dismiss).into());
         }
     }
     widget::row::with_children(row)
@@ -120,15 +120,15 @@ pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Messag
     let title = match results.shown.as_slice() {
         [(_, r)] if r.kind == Kind::Check && !results.undecided => {
             if drifted(r) {
-                "This display has drifted"
+                fl!("drifted-title")
             } else {
-                "Still accurate"
+                fl!("still-accurate-title")
             }
         }
-        _ => results.title,
+        _ => results.title.clone(),
     };
     let mut page: Vec<Element<'_, Message>> = vec![widget::text::title3(title).into()];
-    page.extend(results.note.map(|n| widget::text::body(n).into()));
+    page.extend(results.note.as_deref().map(|n| widget::text::body(n).into()));
     // The answer first: each display in a few words, before and after beside them.
     let mut answers = ui::section();
     for (name, r) in &results.shown {
@@ -141,16 +141,16 @@ pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Messag
         let mut offer: Element<'_, Message> = widget::Space::new().into();
         if words::held_by_srgb(a, b) {
             if picked == Goal::Vivid {
-                told += " Vivid is picked for the next calibration.";
+                told = fl!("vivid-picked", told = told);
             } else {
                 let vivid = Goal::ALL.iter().position(|g| *g == Goal::Vivid).unwrap_or(0);
-                offer = widget::button::standard("Use Vivid")
+                offer = widget::button::standard(fl!("use-vivid"))
                     .on_press(Message::Goal(vivid))
                     .into();
-                told += " Vivid matches better.";
+                told = fl!("vivid-better", told = told);
             }
         }
-        let side_by_side = ui::item::builder("Side by side").description(told);
+        let side_by_side = ui::item::builder(fl!("side-by-side")).description(told);
         answers = answers.add(side_by_side.control(offer));
     }
     page.push(answers.into());
@@ -170,7 +170,7 @@ pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Messag
 /// One display's white before and after, beside what that means.
 fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
     let check = r.kind == Kind::Check;
-    let look = |label: &'static str, white| -> Element<'a, Message> {
+    let look = |label: String, white| -> Element<'a, Message> {
         widget::column::with_children(vec![
             widget::text::caption(label).into(),
             swatch(words::swatch(white, &r.target)),
@@ -181,10 +181,12 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
     };
     let mut whites: Vec<Element<'a, Message>> = Vec::new();
     if let Some(before) = r.before {
-        whites.push(look(if check { "At calibration" } else { "Before" }, before));
+        let label = if check { fl!("at-calibration") } else { fl!("before") };
+        whites.push(look(label, before));
     }
-    whites.push(look(if check { "Now" } else { "After" }, r.white));
-    let mut told = vec![widget::text::heading(name).into()];
+    let label = if check { fl!("now") } else { fl!("after") };
+    whites.push(look(label, r.white));
+    let mut told = vec![widget::text::heading(meridian_hw::words::display_name(name)).into()];
     let mut say = |text: String| told.push(widget::text::body(text).into());
     say(words::white_told(r));
     say(words::brightness_told(r));
@@ -192,10 +194,10 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
         say(why);
     }
     if r.generic_meter {
-        say("Measured without Spyder data. White may be off.".into());
+        say(fl!("no-spyder-data"));
     }
     if !r.accuracy.is_good() {
-        say("Some colors are still visibly off.".into());
+        say(fl!("some-colors-off"));
     }
     widget::row::with_children(vec![
         widget::row::with_children(whites)
@@ -214,14 +216,14 @@ fn answer_row<'a>(name: &'a str, r: &'a Record) -> Element<'a, Message> {
 /// What apps list one display's profile as, and what can be done with it.
 fn profile_section<'a>(at: usize, name: &str, r: &Record) -> Element<'a, Message> {
     let title = meridian_hw::session::profile_title(name, r.taken_at, jiff::tz::TimeZone::system());
-    let button = |label: &'static str, message| widget::button::standard(label).on_press(message).into();
+    let button = |label: String, message| widget::button::standard(label).on_press(message).into();
     let buttons: Vec<Element<'a, Message>> = vec![
-        button("Show in Files", Message::ShowProfiles),
-        button("Copy path", Message::CopyProfilePath(at)),
-        button("Remove profile", Message::RemoveProfile(at)),
+        button(fl!("show-in-files"), Message::ShowProfiles),
+        button(fl!("copy-path"), Message::CopyProfilePath(at)),
+        button(fl!("remove-profile"), Message::RemoveProfile(at)),
     ];
     ui::section()
-        .add(widget::text::body(format!("Profile: {title}")))
+        .add(widget::text::body(fl!("profile-title", title = title)))
         .add(
             widget::container(widget::row::with_children(buttons).spacing(theme::spacing().space_xxs))
                 .align_right(Length::Fill),
@@ -232,9 +234,9 @@ fn profile_section<'a>(at: usize, name: &str, r: &Record) -> Element<'a, Message
 /// The colors that were checked on one display.
 fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a, Message> {
     let accuracy = if r.accuracy.is_good() {
-        "Colors are accurate in apps that use the profile"
+        fl!("colors-accurate")
     } else {
-        "Some colors are still visibly off"
+        fl!("colors-off")
     };
     let mut colors: Vec<Element<'_, Message>> = vec![widget::text::body(accuracy).into()];
     if !r.checked.is_empty() {
@@ -254,15 +256,15 @@ fn colors_section<'a>(name: &'a str, r: &'a Record, expert: bool) -> Element<'a,
         );
         colors.push(
             widget::text::caption(if expert {
-                "Left half: color aimed for. Right half: color measured. Below: the difference (ΔE)."
+                fl!("chips-expert")
             } else {
-                "Left half: color aimed for. Right half: color measured. They should look like one."
+                fl!("chips-plain")
             })
             .into(),
         );
     }
     ui::section()
-        .title(name)
+        .title(meridian_hw::words::display_name(name))
         .add(
             widget::column::with_children(colors)
                 .spacing(theme::spacing().space_xs)
@@ -297,7 +299,7 @@ fn half_chip<'a>(rgb: [f32; 3]) -> Element<'a, Message> {
 
 /// The colors each display can show, against everything the eye sees.
 fn range_section<'a>(ranges: &Handle, results: &'a Results) -> Element<'a, Message> {
-    let key = |legend: &Handle, title: &'a str, detail: String| -> Element<'a, Message> {
+    let key = |legend: &Handle, title: String, detail: String| -> Element<'a, Message> {
         widget::row::with_children(vec![
             widget::image(legend.clone()).width(28).height(14).into(),
             widget::column::with_children(vec![
@@ -312,15 +314,14 @@ fn range_section<'a>(ranges: &Handle, results: &'a Results) -> Element<'a, Messa
     let mut keys: Vec<Element<'_, Message>> = Vec::new();
     for ((name, r), legend) in results.shown.iter().zip(&results.legends) {
         if let Some(range) = picture::range_of(r) {
+            let name = meridian_hw::words::display_name(name);
             keys.push(key(legend, name, words::range_words(&range)));
         }
     }
     if let Some(legend) = results.legends.last() {
-        keys.push(key(legend, "sRGB", "What most pictures and sites are made for".into()));
+        keys.push(key(legend, fl!("srgb"), fl!("srgb-detail")));
     }
-    keys.push(
-        widget::text::caption("The lit part is what your screen can show. The rest is what the eye can see.").into(),
-    );
+    keys.push(widget::text::caption(fl!("range-explained")).into());
     let picture = widget::image(ranges.clone())
         .width(picture::WIDTH)
         .height(picture::HEIGHT);
@@ -333,5 +334,5 @@ fn range_section<'a>(ranges: &Handle, results: &'a Results) -> Element<'a, Messa
     ])
     .spacing(theme::spacing().space_s)
     .align_y(Alignment::Center);
-    ui::section().title("Color range").add(row).into()
+    ui::section().title(fl!("color-range")).add(row).into()
 }

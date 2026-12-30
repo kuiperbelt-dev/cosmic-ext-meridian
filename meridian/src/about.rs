@@ -13,13 +13,13 @@ pub fn info() -> About {
         .icon(icon::from_name(meridian_hw::APP_ID))
         .version(env!("CARGO_PKG_VERSION"))
         .author("Preston Brown")
-        .comments("Calibrate and match your displays")
+        .comments(fl!("about-comment"))
         .license("GPL-3.0-or-later")
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later")
         .links([
-            ("Source code", REPOSITORY.to_string()),
+            (fl!("source-code"), REPOSITORY.to_string()),
             (
-                "Send feedback",
+                fl!("send-feedback"),
                 concat!("https://kuiperbelt.dev/feedback/#meridian-", env!("CARGO_PKG_VERSION")).to_string(),
             ),
         ])
@@ -27,7 +27,7 @@ pub fn info() -> About {
 
 /// The entry that opens and closes the drawer.
 pub fn label() -> String {
-    format!("About {APP_NAME}…")
+    fl!("about-app", name = APP_NAME)
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::{
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 
 use crate::progress::Progress;
-use crate::{APP_ID, window};
+use crate::{APP_ID, window, words};
 
 const REPLY_LIMIT: Duration = Duration::from_secs(5);
 /// How often the bar and the time left are drawn again.
@@ -67,7 +67,7 @@ pub struct Scene {
 pub struct Guide {
     pub instruction: String,
     /// How far each bar is filled; the middle is on target.
-    pub bars: Vec<(&'static str, f32)>,
+    pub bars: Vec<(String, f32)>,
     /// The monitor's color controls are asked for too.
     pub colors: bool,
 }
@@ -79,9 +79,13 @@ impl Guide {
         let fill = |value: f64, zoom: f64| (0.5 + (value - 1.0) * zoom / 2.0).clamp(0.0, 1.0) as f32;
         let mut bars = Vec::new();
         if colors {
-            bars.extend(["Red", "Green", "Blue"].into_iter().zip(rgb.map(|c| fill(c, 4.0))));
+            bars.extend(
+                [words::red(), words::green(), words::blue()]
+                    .into_iter()
+                    .zip(rgb.map(|c| fill(c, 4.0))),
+            );
         }
-        bars.push(("Brightness", fill(luminance, 1.0)));
+        bars.push((words::brightness(), fill(luminance, 1.0)));
         Self {
             instruction,
             bars,
@@ -354,7 +358,7 @@ fn run(connector: &str, inbox: Receiver<Request>, keys: Keys) -> Result<()> {
             let (buffer, canvas) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Xrgb8888)?;
             let mut captioned = scene.clone();
             if asks_for_click && !app.focused && !scene.detail.is_empty() {
-                captioned.detail = format!("Click here to use the keyboard: {}", scene.detail);
+                captioned.detail = fl!("click-for-keyboard", detail = scene.detail.as_str());
             }
             painter.paint(canvas, w as usize, h as usize, &captioned);
             let colors = captioned.guide.as_ref().map(|g| g.colors);
@@ -459,8 +463,9 @@ impl Painter {
         let caption = [scene.title.as_str(), &left, scene.detail.as_str()]
             .into_iter()
             .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(". ");
+            .map(String::from)
+            .reduce(|first, second| fl!("caption-join", first = first, second = second))
+            .unwrap_or_default();
         // Letters are about half as wide as they are tall, so this keeps it on one line.
         let widest = w as f32 * 0.95 / (caption.chars().count().max(1) as f32 * 0.6);
         let size = (strip * 0.3).min(widest);
@@ -526,8 +531,8 @@ impl Painter {
         for (button, rect) in guide_buttons(wide, high, guide.colors) {
             fill(canvas, rect);
             let label = match button {
-                Button::Continue => "Continue",
-                Button::BrightnessOnly => "No color controls",
+                Button::Continue => words::continue_label(),
+                Button::BrightnessOnly => words::no_color_controls(),
             };
             let [left, top, width, height] = rect;
             let size = height * 0.42;
@@ -535,7 +540,7 @@ impl Painter {
             self.text(
                 canvas,
                 (w, h),
-                label,
+                &label,
                 at,
                 top + (height - size * 1.3) / 2.0,
                 size,
