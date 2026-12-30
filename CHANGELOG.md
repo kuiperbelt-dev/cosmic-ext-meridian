@@ -1,6 +1,6 @@
 # Meridian changelog
 
-## 0.1.5 (not released yet)
+## 0.1.5 (2026-12-30)
 
 - Buttons and spacing follow the density set in COSMIC.
 - Cancel and Start stay in view during a calibration, also in a small window.
