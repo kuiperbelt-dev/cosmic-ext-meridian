@@ -280,6 +280,7 @@ fn calibrate(plan: Plan, keep: bool, cancel: Arc<AtomicBool>) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    cosmic_ext_log::start_quietly("meridian-probe", env!("CARGO_PKG_VERSION"));
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;

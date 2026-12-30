@@ -348,5 +348,5 @@ connected, then press **Put settings back**. With identical monitors, connect ea
 
 **No result is accurate.** Check the **Backlight** setting and that no tint or automatic picture mode is on.
 
-For anything else, run `meridian` in a terminal and include what it prints in a
+Problems are written to the system log. For anything else, include what `journalctl -t meridian` shows in a
 [report](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues).

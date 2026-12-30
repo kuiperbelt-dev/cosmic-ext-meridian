@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
-#[macro_use]
-mod say;
 pub mod argyll;
 pub mod eye;
 pub mod fake;

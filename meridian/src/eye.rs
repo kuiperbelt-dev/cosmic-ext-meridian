@@ -93,7 +93,6 @@ impl Compare {
             let (display, start, color) = match event {
                 Event::Ready { display, start, color } => (display, start, color),
                 Event::Notice(text) => {
-                    say!("[{}] meridian: {text}", meridian_hw::session::now());
                     self.note = Some(text);
                     continue;
                 }
