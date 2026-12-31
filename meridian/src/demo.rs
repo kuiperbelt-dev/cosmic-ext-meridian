@@ -41,6 +41,10 @@ impl Script {
         Self(words.split_whitespace().map(String::from).collect())
     }
 
+    pub fn is_done(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The next press, if the app is ready for it. `place` waits for the question about the
     /// meter, `keep` and `undo` for the result.
     pub fn next(&mut self, busy: bool, placing: bool, review: bool) -> Option<Message> {

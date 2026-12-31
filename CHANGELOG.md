@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A check mark draws itself beside the result when a calibration or check comes out well.
+- Uses less power while its window is open and nothing is happening.
 
 ## 0.1.5 (2026-12-30)
 

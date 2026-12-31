@@ -28,6 +28,8 @@ use cosmic::app::{Core, Task};
 use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
 use cosmic::dialog::file_chooser;
 use cosmic::iced::event::{self, PlatformSpecific, wayland};
+use cosmic::iced::futures::SinkExt as _;
+use cosmic::iced::futures::channel::mpsc;
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription};
@@ -172,6 +174,7 @@ impl cosmic::app::CosmicFlags for Flags {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Plugged(Plugged),
     Displays(Vec<DisplayPlan>),
     Meter(Result<Option<MeterInfo>, String>),
     Goal(usize),
@@ -318,6 +321,8 @@ struct App {
     recovery_failed: bool,
     /// The outputs in use when displays were last looked up.
     outputs: Vec<(String, Vec<u8>)>,
+    /// What is plugged in now.
+    plugged: Plugged,
     wl_outputs: Vec<(WlOutput, String)>,
     /// How the monitors were set when last read.
     states: States,
@@ -348,6 +353,40 @@ struct App {
     notice: Option<String>,
     #[cfg(debug_assertions)]
     script: demo::Script,
+}
+
+/// The displays in use and whether a meter is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Plugged {
+    outputs: Vec<(String, Vec<u8>)>,
+    meter: bool,
+}
+
+impl Plugged {
+    fn read() -> Self {
+        Self {
+            outputs: monitor::connected(),
+            meter: spotread::meter_plugged_in(),
+        }
+    }
+}
+
+/// Tells what is plugged in at first and after every change. The window is only drawn again when it hears something.
+fn watch_plugged() -> impl cosmic::iced::futures::Stream<Item = Message> {
+    cosmic::iced::stream::channel(1, async move |mut out: mpsc::Sender<Message>| {
+        let mut told = None;
+        loop {
+            if let Ok(plugged) = tokio::task::spawn_blocking(Plugged::read).await
+                && told.as_ref() != Some(&plugged)
+            {
+                told = Some(plugged.clone());
+                if out.send(Message::Plugged(plugged)).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
 }
 
 fn now() -> u64 {
@@ -687,7 +726,7 @@ impl App {
     /// Asks for the meter when one is plugged in, and again every few seconds until it answers.
     fn follow_meter(&mut self) -> Task<Message> {
         const RETRY: Duration = Duration::from_secs(5);
-        let plugged = spotread::meter_plugged_in();
+        let plugged = self.plugged.meter;
         if plugged != self.meter_plugged {
             self.meter_plugged = plugged;
             self.plugged_at = Instant::now();
@@ -760,6 +799,29 @@ impl App {
 
     fn is_working(&self) -> bool {
         self.job.is_some() || matches!(self.page, Page::Comparing(_))
+    }
+
+    /// How often to look for something to do. `None` while there is nothing: each look draws the whole window.
+    fn tick(&self) -> Option<Duration> {
+        // A run that has shown its result does nothing until it is answered.
+        if matches!(&self.page, Page::Results(r) if r.undecided) {
+            return Some(Duration::from_secs(1));
+        }
+        if self.is_working() {
+            return Some(Duration::from_millis(100));
+        }
+        #[cfg(debug_assertions)]
+        if !self.script.is_done() {
+            return Some(Duration::from_secs(1));
+        }
+        // The warm-up page counts down.
+        let waits = self.stale
+            || matches!(self.page, Page::WarmUp(_))
+            || !self.demo
+                && (self.plugged.outputs != self.outputs
+                    || self.plugged.meter != self.meter_plugged
+                    || self.meter_plugged && self.meter.is_none());
+        waits.then_some(Duration::from_secs(1))
     }
 
     /// Meridian can cover displays, except where a sandbox keeps it from doing so.
@@ -1143,6 +1205,7 @@ impl App {
                 (None, Page::WarmUp(_) | Page::Results(_) | Page::ChooseByEye) => self.page = Page::Home,
                 _ => {}
             },
+            Message::Plugged(plugged) => self.plugged = plugged,
             Message::Tick => {
                 let told = self.follow_job();
                 let covers = Task::batch([told, self.follow_compare()]);
@@ -1172,9 +1235,8 @@ impl App {
                 if self.demo {
                     return covers;
                 }
-                let outputs = monitor::connected();
-                if outputs != self.outputs {
-                    self.outputs = outputs;
+                if self.plugged.outputs != self.outputs {
+                    self.outputs = self.plugged.outputs.clone();
                     return self.look_for_displays();
                 }
                 return self.follow_meter();
@@ -1457,6 +1519,7 @@ impl cosmic::Application for App {
             }
             None => Settings::default(),
         };
+        let plugged = Plugged::read();
         let mut app = App {
             core,
             about: about::info(),
@@ -1474,7 +1537,8 @@ impl cosmic::Application for App {
             left_changed: Vec::new(),
             recovering: false,
             recovery_failed: false,
-            outputs: monitor::connected(),
+            outputs: plugged.outputs.clone(),
+            plugged,
             wl_outputs: Vec::new(),
             states: States::new(),
             states_read: false,
@@ -1551,7 +1615,6 @@ impl cosmic::Application for App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let every = if self.is_working() { 100 } else { 1000 };
         let outputs = event::listen_with(|event, status, _| match event {
             event::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Output(change, output))) => {
                 let name = match change {
@@ -1570,7 +1633,10 @@ impl cosmic::Application for App {
             _ => None,
         });
         Subscription::batch([
-            cosmic::iced::time::every(Duration::from_millis(every)).map(|_| Message::Tick),
+            self.tick().map_or_else(Subscription::none, |every| {
+                cosmic::iced::time::every(every).map(|_| Message::Tick)
+            }),
+            Subscription::run(watch_plugged),
             outputs,
         ])
     }
