@@ -1,9 +1,12 @@
 //! The results page: how the displays came out, in pictures and plain words.
 
+use std::time::Instant;
+
 use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::image::Handle;
 use cosmic::widget::{self, settings as ui};
 use cosmic::{Element, theme};
+use cosmic_ext_parts::motion::{self, CheckLook, Done};
 use meridian_core::goal::Goal;
 use meridian_hw::session::Command;
 use meridian_hw::store::{Kind, Record};
@@ -25,6 +28,8 @@ pub struct Results {
     installed: Vec<bool>,
     /// What Keep does, where the measuring is long over.
     pub note: Option<String>,
+    /// When a run that came out well ended; its check mark draws itself from then on.
+    done: Option<Instant>,
     /// A sample of each display's line, then of sRGB's.
     legends: Vec<Handle>,
 }
@@ -74,8 +79,31 @@ impl Results {
             keys,
             undecided,
             note: None,
+            done: None,
         }
     }
+
+    /// Marks these as just measured, which puts a check beside the title if they came out well.
+    pub fn just_made(mut self) -> Self {
+        let good = |r: &Record| !drifted(r) && !r.very_bad() && r.accuracy.is_good();
+        if !self.shown.is_empty() && self.shown.iter().all(|(_, r)| good(r)) {
+            self.done = Some(Instant::now());
+        }
+        self
+    }
+}
+
+/// The check mark beside the title of a run that came out well.
+fn done_mark<'a>(since: Instant) -> Element<'a, Message> {
+    let theme = theme::active();
+    let c = theme.cosmic();
+    let look = CheckLook {
+        ring: c.success_color().into(),
+        fill: c.success_color().into(),
+        mark: c.on_success_color().into(),
+        ring_width: 2.0,
+    };
+    motion::check(24.0, look, Some(Done::Now(since)))
 }
 
 /// A check that found the display changed since its calibration.
@@ -127,7 +155,15 @@ pub fn view(results: &Results, expert: bool, picked: Goal) -> Element<'_, Messag
         }
         _ => results.title.clone(),
     };
-    let mut page: Vec<Element<'_, Message>> = vec![widget::text::title3(title).into()];
+    let title: Element<'_, Message> = widget::text::title3(title).into();
+    let head = match results.done {
+        Some(since) => widget::row::with_children(vec![done_mark(since), title])
+            .spacing(theme::spacing().space_xs)
+            .align_y(Alignment::Center)
+            .into(),
+        None => title,
+    };
+    let mut page: Vec<Element<'_, Message>> = vec![head];
     page.extend(results.note.as_deref().map(|n| widget::text::body(n).into()));
     // The answer first: each display in a few words, before and after beside them.
     let mut answers = ui::section();

@@ -1,5 +1,9 @@
 # Meridian changelog
 
+## Unreleased
+
+- A check mark draws itself beside the result when a calibration or check comes out well.
+
 ## 0.1.5 (2026-12-30)
 
 - Buttons and spacing follow the density set in COSMIC.

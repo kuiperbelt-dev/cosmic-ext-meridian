@@ -155,6 +155,7 @@ fn main() -> cosmic::iced::Result {
     let window = cosmic::app::Settings::default()
         .size(Size::new(660.0, 850.0))
         .size_limits(cosmic::iced::Limits::NONE.min_width(440.0).min_height(420.0));
+    cosmic_ext_parts::motion::follow_preference();
     cosmic::app::run_single_instance::<App>(window, flags)
 }
 
@@ -869,7 +870,8 @@ impl App {
                     if !self.checking {
                         self.result = unfinished::id(shown.iter().map(|(key, ..)| key.as_str()));
                     }
-                    self.page = Page::Results(Results::new(title, shown, !self.checking));
+                    let results = Results::new(title, shown, !self.checking);
+                    self.page = Page::Results(results.just_made());
                 }
             }
         }
