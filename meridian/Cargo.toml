@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 cosmic-ext-log = { path = "../vendor/cosmic-ext-parts/log" }
+cosmic-ext-parts = { path = "../vendor/cosmic-ext-parts" }
 meridian-core = { path = "../meridian-core" }
 meridian-hw = { path = "../meridian-hw" }
 anyhow = "1.0"

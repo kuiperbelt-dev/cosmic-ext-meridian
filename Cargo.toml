@@ -1,5 +1,6 @@
 [workspace]
 members = ["meridian", "meridian-core", "meridian-hw"]
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.package]
