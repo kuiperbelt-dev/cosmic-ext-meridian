@@ -2,7 +2,7 @@
 
 # Meridian
 
-Get your monitor to show the right colors, and get two monitors to match as well as they possibly can. Best with a USB colorimeter, but you can match two monitors by eye as well.
+Display calibration with a USB colorimeter. Sets brightness and white point, makes a color profile, and matches two monitors, by eye too.
 
 [Manual](docs/MANUAL.md) · [kuiperbelt.dev/meridian](https://kuiperbelt.dev/meridian/) · [What's new](CHANGELOG.md)
 
