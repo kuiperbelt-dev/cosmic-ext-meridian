@@ -42,6 +42,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.6" date="2026-12-31">
+      <description>
+        <ul>
+          <li>A check mark draws itself beside the result when a calibration or check comes out well</li>
+          <li>Uses less power while its window is open and nothing is happening</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-30">
       <description>
         <ul>

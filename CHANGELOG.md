@@ -1,6 +1,6 @@
 # Meridian changelog
 
-## Unreleased
+## 0.1.6 (2026-12-31)
 
 - A check mark draws itself beside the result when a calibration or check comes out well.
 - Uses less power while its window is open and nothing is happening.
