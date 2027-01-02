@@ -1,12 +1,12 @@
-<img src="packaging/dev.kuiperbelt.Meridian.svg" alt="" width="96" align="right">
+<img src="https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/packaging/dev.kuiperbelt.Meridian.svg" alt="" width="96" align="right">
 
 # Meridian
 
 Display calibration with a USB colorimeter. Sets brightness and white point, makes a color profile, and matches two monitors, by eye too.
 
-[Manual](docs/MANUAL.md) · [kuiperbelt.dev/meridian](https://kuiperbelt.dev/meridian/) · [What's new](CHANGELOG.md)
+[Manual](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/docs/MANUAL.md) · [kuiperbelt.dev/meridian](https://kuiperbelt.dev/meridian/) · [What's new](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/CHANGELOG.md)
 
-![The main window with two simulated displays](docs/screenshots/home.png)
+![The main window with two simulated displays](https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-meridian/main/docs/screenshots/home.png)
 
 A colorimeter is a small sensor you lay against the screen. Meridian sets the monitor's brightness and white with it, makes a color profile, and shows you how close it got. Later it can check whether the colors have drifted.
 
@@ -14,22 +14,18 @@ This is an early version. So far it has been used with one meter, a Spyder 5, an
 
 ## Install
 
-Add my package source once, and you get updates with the rest of your system:
+For Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Meridian needs COSMIC. If it can't adjust your monitors right after installing, restart the computer once.
+
+On Pop!_OS, Ubuntu and Debian, add my package source once, and you get updates with the rest of your system:
 
 ```sh
-curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+wget https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
 sudo apt install ./kuiperbelt-archive.deb
 sudo apt update
 sudo apt install cosmic-ext-meridian
 ```
 
 After that all my apps are in COSMIC Store too.
-
-If you'd rather not add it, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/releases), open a terminal in the folder it's in, and run:
-
-```sh
-sudo apt install ./cosmic-ext-meridian_*_amd64.deb
-```
 
 On Fedora:
 
@@ -39,11 +35,11 @@ sudo curl -Lo /etc/yum.repos.d/kuiperbelt.repo \
 sudo dnf install cosmic-ext-meridian
 ```
 
-It's for Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Meridian needs COSMIC. If it can't adjust your monitors right after installing, restart the computer once.
+To install without the package source, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/releases), open a terminal in that folder and run `sudo apt install ./cosmic-ext-meridian_*_amd64.deb`. The Fedora `.rpm` is on the same page.
 
 You also need:
 
-- a colorimeter that [ArgyllCMS](https://www.argyllcms.com/) can use over USB, to calibrate. The manual has [a list](docs/MANUAL.md#meters).
+- a colorimeter that [ArgyllCMS](https://www.argyllcms.com/) can use over USB, to calibrate. The manual has [a list](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/docs/MANUAL.md#meters).
 - a monitor with DDC/CI switched on in its own menu, so Meridian can adjust it. Without that, it tells you which buttons to press.
 
 ## First steps
@@ -53,7 +49,7 @@ You also need:
 3. Put the meter on the screen when it asks. With a Spyder 5 it takes about 10 minutes per display.
 4. Look at the result, then press **Keep** or **Undo**.
 
-How your displays were set before is saved as **Before calibration**, so you can [go back](docs/MANUAL.md#going-back) later too.
+How your displays were set before is saved as **Before calibration**, so you can [go back](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/docs/MANUAL.md#going-back) later too.
 
 Without a meter, press **Match by eye…**. That needs two displays.
 
@@ -93,19 +89,17 @@ target/release/meridian
 
 A build of your own can't reach the monitors until you copy `packaging/60-meridian-i2c.rules` to `/etc/udev/rules.d/` and load the `i2c-dev` module. The package does both.
 
-`packaging/package.sh` makes the `.deb` in `dist/`. There is a Flatpak manifest in `packaging/flatpak`; the ArgyllCMS tools are included, but the rule above and ArgyllCMS's own `55-Argyll.rules` have to be installed on the computer itself.
-
 ## Feedback and contributing
 
 My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/issues). Tell me if you like something, too.
 
 If you have a meter other than a Spyder 5, I'd like to hear whether it works.
 
-If you like to tinker, it's all here. Take Meridian apart, build your own version, send me a pull request. [docs/design.md](docs/design.md) explains how it works inside.
+If you like to tinker, it's all here. Take Meridian apart, build your own version, send me a pull request. [docs/design.md](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/docs/design.md) explains how it works inside.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it. The ArgyllCMS tools are separate programs under the AGPL 3.
+[GPL-3.0-or-later](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/LICENSE). [THIRD-PARTY-LICENSES.md](https://github.com/kuiperbelt-dev/cosmic-ext-meridian/blob/main/THIRD-PARTY-LICENSES.md) lists everything built into it. The ArgyllCMS tools are separate programs under the AGPL 3.
 
 COSMIC is a trademark of System76, Inc. Meridian is an independent project and is not affiliated with or endorsed by System76.
 
